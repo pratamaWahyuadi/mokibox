@@ -292,10 +292,12 @@ func NewRateLimitAuthWithKey(cfg RateLimitConfig, keyFunc rateLimitKeyFunc) (ech
 //
 // Behaviour:
 //
-//   - Key = c.RealIP() (Echo's RealIP honours X-Real-IP
-//     and X-Forwarded-For when a trusted proxy is in
-//     front; with the current single-VPS topology the
-//     direct peer is the source).
+//   - Key = c.RealIP(). This does NOT apply the trusted-proxy
+//     rules, so a caller in front of a proxy can rotate the
+//     bucket by spoofing X-Forwarded-For. Use it only where the
+//     caller is the direct peer (Zitadel webhook). Public
+//     endpoints behind nginx must use NewRateLimitOptionalAuth
+//     with TRUSTED_PROXY_CIDRS instead.
 //   - On throttle: 429 RATE_LIMITED envelope, same as
 //     NewRateLimitAuth.
 func NewRateLimitWebhook(cfg RateLimitConfig) (echo.MiddlewareFunc, error) {

@@ -431,11 +431,16 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		if err != nil {
 			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for live writes: %v", err))
 		}
-		liveReadLimit, err := middleware.NewRateLimitWebhook(middleware.RateLimitConfig{
+		// Live reads are public, so the limiter must not trust a
+		// client-supplied X-Forwarded-For: nginx is the only proxy
+		// allowed to set it (TRUSTED_PROXY_CIDRS). The optional-auth
+		// limiter keys anonymous callers by that resolved IP and
+		// authenticated callers by user id.
+		liveReadLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
 			Rate: rate.Limit(2), Burst: 30, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
-		})
+		}, trustedProxyCIDRs)
 		if err != nil {
-			panic(fmt.Sprintf("api-gateway: NewRateLimitWebhook for live reads: %v", err))
+			panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for live reads: %v", err))
 		}
 		api.POST("/live/streams", lh.CreateStream, liveWriteLimit)
 		api.POST("/live/streams/:id/stop", lh.EndStream, liveWriteLimit)

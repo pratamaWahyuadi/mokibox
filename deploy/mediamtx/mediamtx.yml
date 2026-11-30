@@ -4,6 +4,11 @@
 # View:    HLS   https://<host>/hls/<path>/index.m3u8
 #          WebRTC https://<host>/<path>
 #
+# D4 (belum diputuskan pemilik): RTMP :1935 masih plaintext, jadi token
+# publish dapat di-sniff dan dipakai ulang sampai LIVE_TOKEN_TTL berakhir.
+# RTMPS/TLS terminator dan TTL pendek sengaja TIDAK diterapkan di sini;
+# kebutuhan infra produksinya dicatat di PR #102.
+#
 # Auth is delegated to the api-gateway through
 # authHTTPAddress, which is injected by docker-compose via
 # MTX_AUTHHTTPADDRESS (it carries the shared secret, so it
