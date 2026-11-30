@@ -107,46 +107,167 @@
     },
     "/api/users/me": {
       "get": {
-        "tags": ["Users"],
+        "tags": [
+          "Users"
+        ],
         "operationId": "getMe",
         "summary": "Get the authenticated user's profile.",
         "responses": {
           "200": {
             "description": "Current user's profile",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserProfile"}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUserProfile"
+                }
+              }
+            }
           },
-          "401": {"$ref": "#/components/responses/Unauthorized"}
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       },
       "put": {
-        "tags": ["Users"],
+        "tags": [
+          "Users"
+        ],
         "operationId": "updateMe",
         "summary": "Partially update the authenticated user's profile (display_name, bio, avatar_url, is_private).",
-        "description": "All fields optional; omitted fields are left unchanged (COALESCE semantics). Passing back one of the user's own presigned R2 avatar URLs keeps the avatar — otherwise use avatar upload-intent/confirm. Rejected for other users' URLs.",
+        "description": "All fields optional; omitted fields are left unchanged (COALESCE semantics). Passing back one of the user's own presigned R2 avatar URLs keeps the avatar — otherwise use avatar upload-intent/confirm. Rejected for other users' URLs. username is NOT changeable here (immutable via this endpoint) - use PUT /api/users/me/username (7-day cooldown).",
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateMeRequest"}}}
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeRequest"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
             "description": "Updated profile",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UserProfile"}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUserProfile"
+                }
+              }
+            }
           },
-          "400": {"$ref": "#/components/responses/Validation"},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "500": {"$ref": "#/components/responses/Internal"}
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
         }
       },
       "delete": {
-        "tags": ["Account"],
+        "tags": [
+          "Account"
+        ],
         "operationId": "deleteMe",
         "summary": "Delete the authenticated user's account (self-service tombstone; 204 on success).",
         "description": "Soft delete: users row tombstoned (is_active=false, deleted_at set, username rewritten to deleted_<id>), counter corrections applied, videos/likes/comments/follows/notifications deleted, R2 objects scheduled for cleanup via the cleanup:objects queue task.",
         "responses": {
-          "204": {"description": "Account deleted (no body)."},
-          "401": {"$ref": "#/components/responses/Unauthorized"},
-          "500": {"$ref": "#/components/responses/Internal"}
+          "204": {
+            "description": "Account deleted (no body)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
         }
+      }
+    },
+    "/api/users/me/username": {
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "updateMyUsername",
+        "summary": "Change the authenticated user's own username (max once per 7 days).",
+        "description": "Validates 3-30 chars of lowercase a-z/0-9/dot/underscore, no leading/trailing/consecutive dots, not a reserved word, no deleted_ prefix. Case-insensitive unique. Cooldown enforced atomically against database time; a change consumes the cooldown only on success. Old username becomes freely claimable (no history table). Notification payloads keep historical username snapshots (no rewrite).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeUsernameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated self profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad charset, reserved word, deleted_ prefix, same as current username)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "User not found or inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "USERNAME_TAKEN: username already used (case-insensitive)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "USERNAME_CHANGE_COOLDOWN: changed within the last 7 days; Retry-After header (seconds) and next_change_at detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "zitadelOAuth": []
+          }
+        ]
       }
     },
     "/api/users/{id}": {
@@ -833,19 +954,88 @@
       },
       "UserProfile": {
         "type": "object",
-        "description": "User profile — shared by GET/PUT /api/users/me and GET /api/users/{id} (userProfileResponse). avatar_url is a short-lived presigned R2 GET when the user has an R2-hosted avatar; null otherwise.",
+        "description": "Public user profile — returned by GET /api/users/{id} (userProfileResponse). Does NOT include username_changed_at (self-only field, K11).",
         "additionalProperties": false,
         "properties": {
-          "id": {"type": "string", "format": "uuid"},
-          "username": {"type": "string", "description": "Unique username — immutable."},
-          "display_name": {"type": "string", "nullable": true, "maxLength": 100},
-          "bio": {"type": "string", "nullable": true, "maxLength": 500},
-          "avatar_url": {"type": "string", "nullable": true},
-          "is_private": {"type": "boolean"},
-          "is_active": {"type": "boolean"},
-          "created_at": {"type": "string", "format": "date-time"}
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string",
+            "description": "Unique username (case-insensitive unique). Changeable by the owner via PUT /api/users/me/username, at most once per 7 days."
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500
+          },
+          "avatar_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
         },
-        "required": ["id", "username", "display_name", "bio", "avatar_url", "is_private", "is_active", "created_at"]
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "bio",
+          "avatar_url",
+          "is_private",
+          "is_active",
+          "created_at"
+        ]
+      },
+      "SelfUserProfile": {
+        "description": "Self user profile — returned by GET /api/users/me, PUT /api/users/me and PUT /api/users/me/username. Adds the self-only username_changed_at field on top of UserProfile (K11).",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "username_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true,
+                "description": "Timestamp of the user's last username change (RFC3339). null = never changed; the first change is always allowed. Next change allowed at username_changed_at + 7 days."
+              }
+            }
+          }
+        ]
+      },
+      "ChangeUsernameRequest": {
+        "type": "object",
+        "description": "Body of PUT /api/users/me/username. 3-30 chars; lowercase a-z, 0-9, dot, underscore; no leading/trailing/consecutive dots; reserved words and the deleted_ prefix are rejected.",
+        "required": [
+          "username"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 30,
+            "description": "New username; normalized to lowercase before validation/storage."
+          }
+        }
       },
       "UserProfileWithStats": {
         "type": "object",
