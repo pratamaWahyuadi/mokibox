@@ -176,17 +176,17 @@ func runSmoke() error {
 		Queries:  q,
 	})
 	searchLimiter, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
-		Rate: rate.Limit(float64(cfg.SearchRateLimitPerMin) / 60.0),
+		Rate:  rate.Limit(float64(cfg.SearchRateLimitPerMin) / 60.0),
 		Burst: middleware.SearchRateLimitBurstAnon,
-		TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+		TTL:   10 * time.Minute, SweepInterval: 5 * time.Minute,
 	}, cfg.TrustedProxyCIDRs)
 	if err != nil {
 		return fmt.Errorf("search limiter: %w", err)
 	}
 	feedLimiter, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
-		Rate: rate.Limit(float64(cfg.FeedRateLimitPerMin) / 60.0),
+		Rate:  rate.Limit(float64(cfg.FeedRateLimitPerMin) / 60.0),
 		Burst: middleware.FeedRateLimitBurstAnon,
-		TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+		TTL:   10 * time.Minute, SweepInterval: 5 * time.Minute,
 	}, cfg.TrustedProxyCIDRs)
 	if err != nil {
 		return fmt.Errorf("feed limiter: %w", err)
@@ -234,9 +234,9 @@ func runSmoke() error {
 		Data struct {
 			Users  []struct{ ID uuid.UUID } `json:"users"`
 			Videos []struct {
-				ID       uuid.UUID `json:"id"`
-				LikedByMe bool     `json:"liked_by_me"`
-				IsOwner   bool     `json:"is_owner"`
+				ID        uuid.UUID `json:"id"`
+				LikedByMe bool      `json:"liked_by_me"`
+				IsOwner   bool      `json:"is_owner"`
 			} `json:"videos"`
 		} `json:"data"`
 	}

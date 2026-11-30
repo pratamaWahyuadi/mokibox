@@ -37,6 +37,7 @@
 package middleware
 
 import (
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
@@ -233,19 +234,41 @@ func (e errRateLimit) Error() string { return string(e) }
 //   - On throttle: respond with the canonical
 //     {error:{code:RATE_LIMITED,message:...}} envelope
 //     and HTTP 429 (mapping in shared.ClassifyError).
+// rateLimitKeyFunc derives the bucket key for a request.
+// A non-nil error is returned to the client via
+// shared.RespondError and the request is not counted.
+type rateLimitKeyFunc func(echo.Context) (string, error)
+
 func NewRateLimitAuth(cfg RateLimitConfig) (echo.MiddlewareFunc, error) {
+	return NewRateLimitAuthWithKey(cfg, func(c echo.Context) (string, error) {
+		userID, ok := UserIDFromContext(c)
+		if !ok || userID == uuid.Nil {
+			return "", shared.Wrap(shared.ErrUnauthorized, "rate limit requires authenticated user")
+		}
+		return userID.String(), nil
+	})
+}
+
+// NewRateLimitAuthWithKey is the generic token-bucket
+// limiter keyed by keyFunc. NewRateLimitAuth (per user)
+// and NewRateLimitOptionalAuth (per user, else per IP)
+// are both built on it.
+func NewRateLimitAuthWithKey(cfg RateLimitConfig, keyFunc rateLimitKeyFunc) (echo.MiddlewareFunc, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
+	}
+	if keyFunc == nil {
+		return nil, errors.New("rate limit key function is nil")
 	}
 	store := newStore(cfg)
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c echo.Context) error {
-			userID, ok := UserIDFromContext(c)
-			if !ok || userID == uuid.Nil {
-				return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "rate limit requires authenticated user"))
+			key, err := keyFunc(c)
+			if err != nil {
+				return shared.RespondError(c, err)
 			}
-			if !store.allow(userID.String()) {
-				return shared.RespondError(c, shared.Wrap(shared.ErrRateLimited, "per-user rate limit exceeded"))
+			if !store.allow(key) {
+				return shared.RespondError(c, shared.Wrap(shared.ErrRateLimited, "rate limit exceeded"))
 			}
 			return next(c)
 		}

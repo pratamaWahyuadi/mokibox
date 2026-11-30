@@ -117,8 +117,8 @@ func TestMixedLimiter_SpoofedHeadersIgnoredFromUntrustedPeer(t *testing.T) {
 	// used as the key.
 	e := newMixedEcho(newMixedLimiter(t, 1, 1, "127.0.0.1/32,::1/128"))
 	headers := map[string]string{
-		"X-Real-IP":         "8.8.8.8",
-		"X-Forwarded-For":   "8.8.8.8, 1.1.1.1",
+		"X-Real-IP":       "8.8.8.8",
+		"X-Forwarded-For": "8.8.8.8, 1.1.1.1",
 	}
 	_ = mixedReq(e, "10.3.3.3:5000", headers, nil)
 	rec := mixedReq(e, "10.3.3.3:5000", headers, nil)

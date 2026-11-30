@@ -43,14 +43,14 @@ func setupFeedTestContext(method, target string, user *db.User) (echo.Context, *
 
 func feedRow(videoID, ownerID uuid.UUID, likedByMe bool, private bool) db.ListFeedVideosRow {
 	return db.ListFeedVideosRow{
-		ID:              videoID,
-		UserID:          ownerID,
-		Status:          "READY",
-		CreatedAt:       time.Now(),
-		UserID2:         ownerID,
-		UserUsername:    "owner",
-		UserIsPrivate:   private,
-		LikedByMe:       likedByMe,
+		ID:            videoID,
+		UserID:        ownerID,
+		Status:        "READY",
+		CreatedAt:     time.Now(),
+		UserID2:       ownerID,
+		UserUsername:  "owner",
+		UserIsPrivate: private,
+		LikedByMe:     likedByMe,
 	}
 }
 
