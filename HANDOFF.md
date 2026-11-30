@@ -657,8 +657,8 @@ Catatan historis analisis di bawah dipertahankan; status kini:
 - Kolom `users.username_changed_at TIMESTAMPTZ NULL` + unique index
   `uq_users_username_lower (lower(username))` ditambahkan oleh
   `migrations/016_username_change.sql` (rencana awal menamai 009;
-  nomor 009 sudah dipakai `009_dm_e2ee.sql`, jadi nomor mengikuti urutan
-  migrasi yang ada). **Migrasi 016 wajib diterapkan SEBELUM gateway baru
+  nomor 009-015 pernah dipakai migrasi DM E2EE yang sudah di-revert —
+  jangan dipakai ulang). **Migrasi 016 wajib diterapkan SEBELUM gateway baru
   naik** — pelajaran yang sama dengan fase avatar (schema-first).
 - **Keputusan GRANT tunggal (K12): TIDAK ADA GRANT baru.** `tiktok_api`
   sudah punya UPDATE table-level dari `001_init.sql` (ALTER DEFAULT

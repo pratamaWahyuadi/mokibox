@@ -3,11 +3,10 @@
 -- Fitur B: penggantian username sendiri, maksimal sekali
 -- per 7 hari.
 --
--- CATATAN PENOMORAN: rencana awal menamai file ini
--- 009_username_change.sql, tetapi nomor 009 telah dipakai
--- oleh 009_dm_e2ee.sql di repo; nomor mengikuti urutan
--- migrasi yang ada (016 = nomor bebas berikutnya setelah
--- 015_dm_authorization_hardening.sql).
+-- CATATAN PENOMORAN: nomor 009-015 pernah dipakai migrasi
+-- DM E2EE yang kodenya sudah di-revert (#87/#91). Nomor itu
+-- JANGAN dipakai ulang (DB yang sempat menerapkannya akan
+-- bentrok secara nama); 016 = nomor bebas berikutnya.
 --
 -- Migrasi ini ADDITIVE dan IDEMPOTEN, dibungkus
 -- BEGIN/COMMIT agar ADD COLUMN dan CREATE UNIQUE INDEX

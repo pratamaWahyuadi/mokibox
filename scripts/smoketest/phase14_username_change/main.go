@@ -82,7 +82,7 @@ func (c *smokeClient) do(ctx context.Context, method, path, body string) (*apiRe
 	}
 	out := &apiResult{status: res.StatusCode, headers: res.Header}
 	var env struct {
-		Data  map[string]any   `json:"data"`
+		Data  map[string]any `json:"data"`
 		Error *struct {
 			Code    string           `json:"code"`
 			Message string           `json:"message"`
