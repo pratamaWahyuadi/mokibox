@@ -8,7 +8,7 @@
     "disable_custom_urls": true,
     "disable_guests": true,
     "disable_3pid_login": true,
-    "force_verification": false,
+    "force_verification": true,
     "brand": "MokiBox Chat",
     "default_theme": "light",
     "default_federate": false,
