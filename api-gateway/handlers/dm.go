@@ -34,7 +34,7 @@ type dmStore interface {
 	GetDMDeviceByUserAndID(ctx context.Context, arg db.GetDMDeviceByUserAndIDParams) (db.DmDevice, error)
 	GetDMDeviceOwner(ctx context.Context, deviceID uuid.UUID) (uuid.UUID, error)
 	GetDMTargetDevice(ctx context.Context, userID uuid.UUID) (db.DmDevice, error)
-	IsDMMutualFollow(ctx context.Context, arg db.IsDMMutualFollowParams) (bool, error)
+	IsDMRecipientAllowed(ctx context.Context, arg db.IsDMRecipientAllowedParams) (bool, error)
 	InsertDMOneTimeKey(ctx context.Context, arg db.InsertDMOneTimeKeyParams) (int64, error)
 	GetDMFallbackKey(ctx context.Context, deviceID uuid.UUID) (db.DmFallbackKey, error)
 	ClaimDMOneTimeKey(ctx context.Context, deviceID uuid.UUID) (db.ClaimDMOneTimeKeyRow, error)
@@ -354,7 +354,7 @@ func (h *DMHandler) GetKeyBundle(c echo.Context) error {
 			}
 			return dmStoreError("read requesting DM device", err)
 		}
-		eligible, err := q.IsDMMutualFollow(c.Request().Context(), db.IsDMMutualFollowParams{
+		eligible, err := q.IsDMRecipientAllowed(c.Request().Context(), db.IsDMRecipientAllowedParams{
 			ID: user.ID, ID_2: targetID,
 		})
 		if err != nil {
@@ -518,13 +518,25 @@ func (h *DMHandler) SendMessage(c echo.Context) error {
 	status := http.StatusCreated
 
 	err = h.Run.Run(c.Request().Context(), func(q dmTxStore) error {
-		if _, err := q.GetDMDeviceForUpdate(c.Request().Context(), db.GetDMDeviceForUpdateParams{
-			UserID: user.ID, DeviceID: senderDeviceID,
-		}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return shared.Wrap(shared.ErrDMDeviceStale, "device is not active")
+		// Lock both devices in a canonical order. Opposite-direction sends used
+		// to lock sender then recipient, producing A→B / B→A deadlocks.
+		devices := []db.GetDMDeviceForUpdateParams{
+			{UserID: user.ID, DeviceID: senderDeviceID},
+			{UserID: recipientID, DeviceID: recipientDeviceID},
+		}
+		if devices[1].DeviceID.String() < devices[0].DeviceID.String() {
+			devices[0], devices[1] = devices[1], devices[0]
+		}
+		for _, device := range devices {
+			if _, err := q.GetDMDeviceForUpdate(c.Request().Context(), device); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					if device.UserID == user.ID {
+						return shared.Wrap(shared.ErrDMDeviceStale, "device is not active")
+					}
+					return shared.Wrap(shared.ErrDMDeviceStale, "recipient device changed")
+				}
+				return dmStoreError("lock DM device", err)
 			}
-			return dmStoreError("lock sending DM device", err)
 		}
 
 		created, err := q.CreateDMIdempotency(c.Request().Context(), db.CreateDMIdempotencyParams{
@@ -556,7 +568,7 @@ func (h *DMHandler) SendMessage(c echo.Context) error {
 			return dmStoreError("reserve DM idempotency record", err)
 		}
 
-		eligible, err := q.IsDMMutualFollow(c.Request().Context(), db.IsDMMutualFollowParams{
+		eligible, err := q.IsDMRecipientAllowed(c.Request().Context(), db.IsDMRecipientAllowedParams{
 			ID: user.ID, ID_2: recipientID,
 		})
 		if err != nil {
@@ -574,14 +586,6 @@ func (h *DMHandler) SendMessage(c echo.Context) error {
 		}
 		if target.DeviceID != recipientDeviceID {
 			return shared.Wrap(shared.ErrDMDeviceStale, "recipient device changed; fetch and verify a new key bundle")
-		}
-		if _, err := q.GetDMDeviceForUpdate(c.Request().Context(), db.GetDMDeviceForUpdateParams{
-			UserID: recipientID, DeviceID: recipientDeviceID,
-		}); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return shared.Wrap(shared.ErrDMDeviceStale, "recipient device changed")
-			}
-			return dmStoreError("lock recipient DM device", err)
 		}
 		pending, err := q.CountPendingDMInbox(c.Request().Context(), recipientDeviceID)
 		if err != nil {
@@ -796,9 +800,7 @@ func (h *DMHandler) BlockUser(c echo.Context) error {
 			{SenderID: targetID, RecipientID: user.ID},
 		}
 		for _, pair := range pairs {
-			if _, err := q.DeleteDMIdempotencyForPairMessages(ctx, db.DeleteDMIdempotencyForPairMessagesParams{
-				SenderID: pair.SenderID, RecipientID: pair.RecipientID,
-			}); err != nil {
+			if _, err := q.DeleteDMIdempotencyForPairMessages(ctx, db.DeleteDMIdempotencyForPairMessagesParams(pair)); err != nil {
 				return dmStoreError("purge blocked DM idempotency", err)
 			}
 			if _, err := q.DeleteDMInboxForPair(ctx, pair); err != nil {

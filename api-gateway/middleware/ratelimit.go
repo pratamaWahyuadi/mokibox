@@ -54,7 +54,12 @@ import (
 // janitor uses lastSeen to evict cold entries so the
 // map does not grow without bound.
 type rateLimiterEntry struct {
-	limiter  *rate.Limiter
+	limiter *rate.Limiter
+
+	// mu protects lastSeen and, more importantly, makes eviction atomic with
+	// Allow. Without it a sweeper could delete an entry just after a request
+	// refreshed it, resetting that identity's bucket on the next request.
+	mu       sync.Mutex
 	lastSeen time.Time
 }
 
@@ -94,43 +99,46 @@ func newRateLimiterStore(r rate.Limit, burst int, ttl time.Duration) *rateLimite
 // false when the bucket is empty; the caller responds
 // with 429.
 func (s *rateLimiterStore) allow(identity string) bool {
-	now := time.Now()
-	if v, ok := s.m.Load(identity); ok {
+	for {
+		v, ok := s.m.Load(identity)
+		if !ok {
+			// LoadOrStore so a concurrent first-touch shares one limiter.
+			entry := &rateLimiterEntry{limiter: rate.NewLimiter(s.rate, s.burst)}
+			v, _ = s.m.LoadOrStore(identity, entry)
+		}
 		entry := v.(*rateLimiterEntry)
+		entry.mu.Lock()
+		// A sweeper may have evicted this pointer while we waited for its lock.
+		// Retry against the current map entry instead of consuming a token from
+		// an orphaned bucket and allowing the next request a fresh full bucket.
+		current, ok := s.m.Load(identity)
+		if !ok || current != entry {
+			entry.mu.Unlock()
+			continue
+		}
+		now := time.Now()
 		entry.lastSeen = now
-		return entry.limiter.AllowN(now, 1)
+		allowed := entry.limiter.AllowN(now, 1)
+		entry.mu.Unlock()
+		return allowed
 	}
-	// LoadOrStore so a concurrent first-touch from two
-	// goroutines on the same identity shares a single
-	// limiter rather than racing two Allow() calls that
-	// could both pass against freshly minted buckets.
-	limiter := rate.NewLimiter(s.rate, s.burst)
-	entry := &rateLimiterEntry{limiter: limiter, lastSeen: now}
-	actual, _ := s.m.LoadOrStore(identity, entry)
-	ae := actual.(*rateLimiterEntry)
-	ae.lastSeen = now
-	return ae.limiter.AllowN(now, 1)
 }
 
-// sweep removes entries whose lastSeen is older than
-// the TTL. Called from the janitor goroutine. We use
-// Range plus a slice of stale keys rather than mutating
-// during Range because sync.Map does not allow safe
-// deletion from within the iteration callback.
+// sweep removes entries whose lastSeen is older than the TTL. Entry locks
+// make the freshness check and CompareAndDelete atomic with allow().
 func (s *rateLimiterStore) sweep(now time.Time) {
-	var stale []string
+	evicted := 0
 	s.m.Range(func(key, value any) bool {
 		entry := value.(*rateLimiterEntry)
-		if now.Sub(entry.lastSeen) > s.ttl {
-			stale = append(stale, key.(string))
+		entry.mu.Lock()
+		if now.Sub(entry.lastSeen) > s.ttl && s.m.CompareAndDelete(key, value) {
+			evicted++
 		}
+		entry.mu.Unlock()
 		return true
 	})
-	for _, k := range stale {
-		s.m.Delete(k)
-	}
-	if n := len(stale); n > 0 {
-		slog.Info("api-gateway: rate-limit store sweep", "evicted", n, "ttl", s.ttl.String())
+	if evicted > 0 {
+		slog.Info("api-gateway: rate-limit store sweep", "evicted", evicted, "ttl", s.ttl.String())
 	}
 }
 

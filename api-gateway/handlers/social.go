@@ -54,10 +54,6 @@ import (
 	"github.com/pratamaWahyuadi/mokibox/shared/db"
 )
 
-// commentContentMax bounds comment/reply body length.
-// 1..1000 visible characters per LLD section 10 issue B.
-const commentContentMax = 1000
-
 // socialStore is the consumer-side read interface social.go
 // needs OUTSIDE the tx paths: load a video (visibility +
 // refresh-after-commit), load a joined comment row, page

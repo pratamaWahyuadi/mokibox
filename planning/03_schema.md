@@ -407,6 +407,29 @@ Notifikasi in-app untuk event follow, like, dan comment.
 
 ---
 
+### `live_streams` (migration 017)
+
+Satu row per siaran. Status liveness sebenarnya dibaca dari MediaMTX, bukan
+disimpan sebagai boolean yang bisa menjadi stale.
+
+| Kolom | Tipe Data | Constraint | Default | Keterangan |
+|---|---|---|---|---|
+| `id` | `UUID` | Primary Key | `gen_random_uuid()` | ID siaran. |
+| `host_user_id` | `UUID` | NOT NULL, FK → `users.id` ON DELETE CASCADE | – | Pemilik dan satu-satunya user yang boleh stop. |
+| `path` | `TEXT` | NOT NULL, UNIQUE, CHECK `^[a-z0-9_]{8,64}$` | – | Nama path MediaMTX; diikat ke publish token HMAC. |
+| `title` | `TEXT` | NOT NULL, CHECK maksimum 140 karakter | `''` | Judul publik opsional. |
+| `status` | `TEXT` | NOT NULL, CHECK `created`/`ended` | `'created'` | Status metadata; ended tetap dapat dibaca by ID. |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu stream dibuat. |
+| `ended_at` | `TIMESTAMPTZ` | NULL, CHECK konsisten dengan status | – | Diisi ketika owner menghentikan stream. |
+
+**Index:**
+- `idx_live_streams_host_created` → `(host_user_id, created_at DESC)`.
+- `idx_live_streams_active_created` → partial `(created_at DESC) WHERE status <> 'ended'`.
+- `tiktok_api` mendapat SELECT/INSERT/UPDATE/DELETE; `tiktok_worker` tidak
+  mendapat akses. Migrasi diterapkan sebagai `POSTGRES_USER`.
+
+---
+
 ## Catatan Penting untuk Implementasi
 
 - `likes_count`, `views_count`, dan `comments_count` adalah **denormalized counter**. Update counter harus dilakukan dalam transaksi yang sama dengan operasi insert/delete di tabel `likes` dan `comments`.

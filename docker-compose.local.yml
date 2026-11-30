@@ -1,0 +1,125 @@
+# LOCAL DEMO ONLY — full-featured stack (Live + Marketplace + DM relay +
+# Tuwunel + MinIO + TLS). Never use on VPS. Start with:
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+#
+# Requires:
+#   - deploy/local/certs/{local.pem,local-key.pem,ca/rootCA.pem} (mkcert)
+#   - /etc/hosts entries for *.mokibox.my.id -> 127.0.0.1 (scripts/local/hosts.sh)
+name: mokibox
+
+services:
+  postgres:
+    # Expose to the host on localhost only so host-side integration tests and
+    # smoke scripts can use the .env DATABASE_URL (127.0.0.1:55432).
+    ports:
+      - "127.0.0.1:55432:5432"
+
+  minio:
+    # RustFS: S3-compatible, MinIO drop-in, lightweight. Used because the
+    # minio/minio image is not pullable from this environment. Same S3 API,
+    # so shared/r2.go works unchanged (path-style presigned URLs).
+    image: rustfs/rustfs:1.0.7
+    container_name: mokibox-minio
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${R2_ACCESS_KEY_ID:-minioadmin}
+      RUSTFS_SECRET_KEY: ${R2_SECRET_ACCESS_KEY:-minioadmin}
+      RUSTFS_CONSOLE_ENABLE: "false"
+    volumes:
+      - miniodata:/data
+    expose:
+      - "9000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    networks:
+      backend:
+        aliases:
+          - minio.mokibox.my.id
+
+  api-gateway:
+    environment:
+      # Container-internal DSNs (override host-style .env values).
+      DATABASE_URL: postgres://tiktok_api:${TIKTOK_API_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      MEDIAMTX_API_URL: http://mediamtx:9997
+      ZITADEL_ISSUER_URL: ${ZITADEL_ISSUER_URL}
+      R2_ENDPOINT: ${R2_ENDPOINT}
+      API_BASE_URL: ${API_BASE_URL}
+      # Local demo enables all three features.
+      DM_E2EE_ENABLED: "true"
+      MARKETPLACE_ENABLED: "true"
+      LIVE_ENABLED: "true"
+      # Trust the mkcert CA for HTTPS calls to Zitadel / MinIO.
+      SSL_CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+    # Domains resolve via Docker DNS to the nginx container (network aliases
+    # below), so no host-gateway hairpin is needed for OIDC/MinIO HTTPS calls.
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  transcoder-worker:
+    environment:
+      WORKER_DATABASE_URL: postgres://tiktok_worker:${TIKTOK_WORKER_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      R2_ENDPOINT: ${R2_ENDPOINT}
+      SSL_CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+
+  nginx:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/local-tls.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/local/certs:/etc/nginx/local-certs:ro
+    networks:
+      backend:
+        aliases:
+          - api.mokibox.my.id
+          - auth.mokibox.my.id
+          - chat.mokibox.my.id
+          - live.mokibox.my.id
+          - minio.mokibox.my.id
+      zitadel:
+        aliases:
+          - auth.mokibox.my.id
+
+  mediamtx:
+    environment:
+      MTX_AUTHHTTPADDRESS: "http://api-gateway:8080/api/live/mediamtx/auth?secret=${LIVE_AUTH_SECRET}"
+
+  tuwunel:
+    environment:
+      # Tuwunel parses bare numeric env values as integers; force strings by
+      # embedding quotes so the all-digit Zitadel client IDs stay strings.
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: '"${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
+      # Tuwunel requires this exact callback path (v1.8.1 docs).
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_SERVER_NAME: '"${TUWUNEL_SERVER_NAME}"'
+      # Trust the local mkcert CA when exchanging the OIDC code with Zitadel.
+      SSL_CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+    # Local demo: lift the pids cap. RocksDB spawns many background threads and
+    # the production pids_limit=200 triggers os error 11 (EAGAIN) on this host.
+    pids_limit: 0
+
+networks:
+  zitadel:
+    name: zitadel
+    external: true
+
+volumes:
+  miniodata:

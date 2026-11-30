@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -879,7 +878,7 @@ func TestWebhook_UnsupportedEvent400(t *testing.T) {
 	e := echo.New()
 	e.POST("/api/webhooks/zitadel", wh.Handle)
 
-	payload := []byte(fmt.Sprintf(`{"event_type":"user.locked","aggregateID":"sub-1"}`))
+	payload := []byte(`{"event_type":"user.locked","aggregateID":"sub-1"}`)
 	rec := postWebhook(e, payload, signWebhook(t, payload))
 	assertErrCode(t, rec, http.StatusBadRequest, shared.CodeWebhookEventUnsupported)
 }

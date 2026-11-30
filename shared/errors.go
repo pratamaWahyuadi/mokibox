@@ -55,6 +55,11 @@ const (
 	// 409.
 	CodeAvatarUploadConflict ErrorCode = "AVATAR_UPLOAD_CONFLICT"
 
+	// CodeMarketplaceConflict is returned when a listing
+	// mutation conflicts with its current state or image limit.
+	// 409.
+	CodeMarketplaceConflict ErrorCode = "MARKETPLACE_CONFLICT"
+
 	// CodeVideoNotReady is returned when a client tries to
 	// consume a video (play, like, comment) that has not
 	// finished processing. 409.
@@ -98,6 +103,11 @@ const (
 	// avoiding it now would force a later edit.
 	CodeRateLimited ErrorCode = "RATE_LIMITED"
 
+	// CodeLiveStopIncomplete means the stream is ended in the
+	// database, but MediaMTX could not disconnect its active
+	// publisher. The owner may retry the idempotent stop call.
+	CodeLiveStopIncomplete ErrorCode = "LIVE_STOP_INCOMPLETE"
+
 	CodeDMDeviceStale         ErrorCode = "DM_DEVICE_STALE"
 	CodeDMKeyUnavailable      ErrorCode = "DM_KEY_UNAVAILABLE"
 	CodeDMIdempotencyConflict ErrorCode = "DM_IDEMPOTENCY_CONFLICT"
@@ -125,6 +135,7 @@ var knownErrorCodes = []ErrorCode{
 	CodeNotFound,
 	CodeVideoStatusConflict,
 	CodeAvatarUploadConflict,
+	CodeMarketplaceConflict,
 	CodeVideoNotReady,
 	CodeUploadMissing,
 	CodeUploadSizeInvalid,
@@ -132,6 +143,7 @@ var knownErrorCodes = []ErrorCode{
 	CodeWebhookInvalidSignature,
 	CodeWebhookEventUnsupported,
 	CodeRateLimited,
+	CodeLiveStopIncomplete,
 	CodeDMDeviceStale,
 	CodeDMKeyUnavailable,
 	CodeDMIdempotencyConflict,
@@ -149,6 +161,7 @@ var (
 	ErrNotFound              = errors.New("not found")
 	ErrVideoStatusConflict   = errors.New("video status conflict")
 	ErrAvatarUploadConflict  = errors.New("avatar upload conflict")
+	ErrMarketplaceConflict   = errors.New("marketplace conflict")
 	ErrVideoNotReady         = errors.New("video not ready")
 	ErrUploadMissing         = errors.New("upload missing")
 	ErrUploadSizeInvalid     = errors.New("upload size invalid")
@@ -157,6 +170,7 @@ var (
 	ErrWebhookEvent          = errors.New("webhook event unsupported")
 	ErrInternal              = errors.New("internal error")
 	ErrRateLimited           = errors.New("rate limited")
+	ErrLiveStopIncomplete    = errors.New("live stop incomplete")
 	ErrDMDeviceStale         = errors.New("dm device stale")
 	ErrDMKeyUnavailable      = errors.New("dm key unavailable")
 	ErrDMIdempotencyConflict = errors.New("dm idempotency conflict")
@@ -181,6 +195,8 @@ func httpStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrAvatarUploadConflict):
 		return http.StatusConflict
+	case errors.Is(err, ErrMarketplaceConflict):
+		return http.StatusConflict
 	case errors.Is(err, ErrVideoNotReady):
 		return http.StatusConflict
 	case errors.Is(err, ErrUploadMissing):
@@ -195,6 +211,8 @@ func httpStatusFor(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, ErrRateLimited):
 		return http.StatusTooManyRequests
+	case errors.Is(err, ErrLiveStopIncomplete):
+		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrDMDeviceStale),
 		errors.Is(err, ErrDMKeyUnavailable),
 		errors.Is(err, ErrDMIdempotencyConflict),
@@ -227,11 +245,13 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusForbidden
 	case CodeNotFound:
 		return http.StatusNotFound
-	case CodeVideoStatusConflict, CodeAvatarUploadConflict, CodeVideoNotReady, CodeUploadMissing,
+	case CodeVideoStatusConflict, CodeAvatarUploadConflict, CodeMarketplaceConflict, CodeVideoNotReady, CodeUploadMissing,
 		CodeDMDeviceStale, CodeDMKeyUnavailable, CodeDMIdempotencyConflict, CodeDMInboxFull:
 		return http.StatusConflict
 	case CodeRateLimited:
 		return http.StatusTooManyRequests
+	case CodeLiveStopIncomplete:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}
@@ -254,6 +274,8 @@ func codeFor(err error) ErrorCode {
 		return CodeVideoStatusConflict
 	case errors.Is(err, ErrAvatarUploadConflict):
 		return CodeAvatarUploadConflict
+	case errors.Is(err, ErrMarketplaceConflict):
+		return CodeMarketplaceConflict
 	case errors.Is(err, ErrVideoNotReady):
 		return CodeVideoNotReady
 	case errors.Is(err, ErrUploadMissing):
@@ -268,6 +290,8 @@ func codeFor(err error) ErrorCode {
 		return CodeWebhookEventUnsupported
 	case errors.Is(err, ErrRateLimited):
 		return CodeRateLimited
+	case errors.Is(err, ErrLiveStopIncomplete):
+		return CodeLiveStopIncomplete
 	case errors.Is(err, ErrDMDeviceStale):
 		return CodeDMDeviceStale
 	case errors.Is(err, ErrDMKeyUnavailable):

@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // PoolSize is the maximum number of pgxpool connections.
@@ -33,9 +36,10 @@ type APIConfig struct {
 	RedisPassword string
 
 	// Zitadel (OIDC resource server)
-	ZitadelIssuerURL    string
-	ZitadelClientID     string // Web/OIDC client (used by login UI)
-	ZitadelAPIClientID  string // API client (audience for access tokens)
+	ZitadelIssuerURL   string
+	ZitadelClientID    string // Web/OIDC client (used by login UI)
+	ZitadelAPIClientID string // API client (audience for access tokens)
+	ZitadelSPAClientID string // Public PKCE client used by Swagger UI (non-secret)
 	// ZitadelTargetSigningKey is the signingKey returned
 	// by Zitadel when an Actions V2 Target was created.
 	// The api-gateway webhook uses it to verify the
@@ -63,6 +67,26 @@ type APIConfig struct {
 	// Direct messages remain disabled unless explicitly enabled.
 	DME2EEEnabled bool
 	DMInboxTTL    time.Duration
+
+	// Marketplace routes and its cleanup janitor stay disabled unless
+	// MARKETPLACE_ENABLED=true. They must remain unregistered until the
+	// independent security review is done.
+	MarketplaceEnabled bool
+
+	// Marketplace cleanup janitor cadence and maximum rows swept per tick.
+	MarketplaceSweepInterval time.Duration
+	MarketplaceSweepBatch    int
+	MarketplaceModeratorIDs  []uuid.UUID
+
+	// Live streaming (MediaMTX). Routes stay disabled unless
+	// LIVE_ENABLED=true.
+	LiveEnabled    bool
+	LiveRTMPHost   string
+	LiveRTMPPort   int
+	LivePublicURL  string
+	LiveTokenTTL   time.Duration
+	MediaMTXAPIURL string
+	LiveAuthSecret string
 }
 
 // WorkerConfig is the configuration consumed by transcoder-worker.
@@ -103,20 +127,21 @@ type WorkerConfig struct {
 // required is absent; never panics.
 func LoadAPI() (*APIConfig, error) {
 	c := &APIConfig{
-		APIBaseURL:          os.Getenv("API_BASE_URL"),
-		DatabaseURL:         os.Getenv("DATABASE_URL"),
-		RedisAddr:           os.Getenv("REDIS_ADDR"),
-		RedisPassword:       os.Getenv("REDIS_PASSWORD"),
-		ZitadelIssuerURL:    os.Getenv("ZITADEL_ISSUER_URL"),
-		ZitadelClientID:     os.Getenv("ZITADEL_CLIENT_ID"),
-		ZitadelAPIClientID:  os.Getenv("ZITADEL_API_CLIENT_ID"),
+		APIBaseURL:              os.Getenv("API_BASE_URL"),
+		DatabaseURL:             os.Getenv("DATABASE_URL"),
+		RedisAddr:               os.Getenv("REDIS_ADDR"),
+		RedisPassword:           os.Getenv("REDIS_PASSWORD"),
+		ZitadelIssuerURL:        os.Getenv("ZITADEL_ISSUER_URL"),
+		ZitadelClientID:         os.Getenv("ZITADEL_CLIENT_ID"),
+		ZitadelAPIClientID:      os.Getenv("ZITADEL_API_CLIENT_ID"),
+		ZitadelSPAClientID:      os.Getenv("ZITADEL_SPA_CLIENT_ID"),
 		ZitadelTargetSigningKey: os.Getenv("ZITADEL_TARGET_SIGNING_KEY"),
-		R2AccountID:         os.Getenv("R2_ACCOUNT_ID"),
-		R2AccessKeyID:       os.Getenv("R2_ACCESS_KEY_ID"),
-		R2SecretAccessKey:   os.Getenv("R2_SECRET_ACCESS_KEY"),
-		R2Bucket:            os.Getenv("R2_BUCKET"),
-		R2Endpoint:          os.Getenv("R2_ENDPOINT"),
-		MediaTokenSecret:    os.Getenv("MEDIA_TOKEN_SECRET"),
+		R2AccountID:             os.Getenv("R2_ACCOUNT_ID"),
+		R2AccessKeyID:           os.Getenv("R2_ACCESS_KEY_ID"),
+		R2SecretAccessKey:       os.Getenv("R2_SECRET_ACCESS_KEY"),
+		R2Bucket:                os.Getenv("R2_BUCKET"),
+		R2Endpoint:              os.Getenv("R2_ENDPOINT"),
+		MediaTokenSecret:        os.Getenv("MEDIA_TOKEN_SECRET"),
 	}
 
 	ttl, err := envDuration("MEDIA_TOKEN_TTL", 15*time.Minute)
@@ -128,6 +153,9 @@ func LoadAPI() (*APIConfig, error) {
 	expiry, err := envDuration("PRESIGN_UPLOAD_EXPIRY", 15*time.Minute)
 	if err != nil {
 		return nil, err
+	}
+	if expiry <= 0 {
+		return nil, fmt.Errorf("PRESIGN_UPLOAD_EXPIRY must be > 0, got %s", expiry)
 	}
 	c.PresignUploadExpiry = expiry
 
@@ -146,6 +174,78 @@ func LoadAPI() (*APIConfig, error) {
 	}
 	if c.DME2EEEnabled && c.DMInboxTTL != 168*time.Hour {
 		return nil, fmt.Errorf("DM_INBOX_TTL must be 168h when DM_E2EE_ENABLED=true")
+	}
+	if c.DMInboxTTL <= 0 {
+		return nil, fmt.Errorf("DM_INBOX_TTL must be > 0, got %s", c.DMInboxTTL)
+	}
+
+	marketplaceEnabled := false
+	if raw := os.Getenv("MARKETPLACE_ENABLED"); raw != "" {
+		marketplaceEnabled, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid boolean for MARKETPLACE_ENABLED=%q: %w", raw, err)
+		}
+	}
+	c.MarketplaceEnabled = marketplaceEnabled
+
+	c.MarketplaceSweepInterval, err = envDuration("MARKETPLACE_SWEEP_INTERVAL", time.Minute)
+	if err != nil {
+		return nil, err
+	}
+	c.MarketplaceSweepBatch, err = envInt("MARKETPLACE_SWEEP_BATCH", 100)
+	if err != nil {
+		return nil, err
+	}
+	if c.MarketplaceEnabled {
+		// runMarketplaceJanitor passes the interval to time.NewTicker and casts
+		// the batch to int32. Reject invalid values here instead of panicking
+		// or silently overflowing after startup.
+		if c.MarketplaceSweepInterval <= 0 {
+			return nil, fmt.Errorf("MARKETPLACE_SWEEP_INTERVAL must be > 0 when MARKETPLACE_ENABLED=true, got %s", c.MarketplaceSweepInterval)
+		}
+		if int64(c.MarketplaceSweepBatch) > int64(^uint32(0)>>1) {
+			return nil, fmt.Errorf("MARKETPLACE_SWEEP_BATCH must fit int32, got %d", c.MarketplaceSweepBatch)
+		}
+	}
+	c.MarketplaceModeratorIDs, err = envUUIDs("MARKETPLACE_MODERATOR_USER_IDS")
+	if err != nil {
+		return nil, err
+	}
+
+	liveEnabled := false
+	if raw := os.Getenv("LIVE_ENABLED"); raw != "" {
+		liveEnabled, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid boolean for LIVE_ENABLED=%q: %w", raw, err)
+		}
+	}
+	c.LiveEnabled = liveEnabled
+	c.LiveRTMPHost = os.Getenv("LIVE_RTMP_HOST")
+	if c.LiveRTMPHost == "" {
+		c.LiveRTMPHost = "live.mokibox.my.id"
+	}
+	c.LiveRTMPPort, err = envInt("LIVE_RTMP_PORT", 1935)
+	if err != nil {
+		return nil, err
+	}
+	c.LivePublicURL = os.Getenv("LIVE_PUBLIC_URL")
+	if c.LivePublicURL == "" {
+		c.LivePublicURL = "https://live.mokibox.my.id"
+	}
+	c.LiveTokenTTL, err = envDuration("LIVE_TOKEN_TTL", 12*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	if c.LiveEnabled && c.LiveTokenTTL <= 0 {
+		return nil, fmt.Errorf("LIVE_TOKEN_TTL must be > 0 when LIVE_ENABLED=true, got %s", c.LiveTokenTTL)
+	}
+	c.MediaMTXAPIURL = os.Getenv("MEDIAMTX_API_URL")
+	if c.MediaMTXAPIURL == "" {
+		c.MediaMTXAPIURL = "http://mediamtx:9997"
+	}
+	c.LiveAuthSecret = os.Getenv("LIVE_AUTH_SECRET")
+	if c.LiveEnabled && c.LiveAuthSecret == "" {
+		return nil, fmt.Errorf("LIVE_AUTH_SECRET is required when LIVE_ENABLED=true")
 	}
 
 	if err := requireFields(
@@ -174,14 +274,14 @@ func LoadAPI() (*APIConfig, error) {
 // transcoder-worker.
 func LoadWorker() (*WorkerConfig, error) {
 	c := &WorkerConfig{
-		WorkerDatabaseURL:  os.Getenv("WORKER_DATABASE_URL"),
-		RedisAddr:          os.Getenv("REDIS_ADDR"),
-		RedisPassword:      os.Getenv("REDIS_PASSWORD"),
-		R2AccountID:        os.Getenv("R2_ACCOUNT_ID"),
-		R2AccessKeyID:      os.Getenv("R2_ACCESS_KEY_ID"),
-		R2SecretAccessKey:  os.Getenv("R2_SECRET_ACCESS_KEY"),
-		R2Bucket:           os.Getenv("R2_BUCKET"),
-		R2Endpoint:         os.Getenv("R2_ENDPOINT"),
+		WorkerDatabaseURL: os.Getenv("WORKER_DATABASE_URL"),
+		RedisAddr:         os.Getenv("REDIS_ADDR"),
+		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
+		R2AccountID:       os.Getenv("R2_ACCOUNT_ID"),
+		R2AccessKeyID:     os.Getenv("R2_ACCESS_KEY_ID"),
+		R2SecretAccessKey: os.Getenv("R2_SECRET_ACCESS_KEY"),
+		R2Bucket:          os.Getenv("R2_BUCKET"),
+		R2Endpoint:        os.Getenv("R2_ENDPOINT"),
 	}
 
 	timeout, err := envDuration("TRANSCODE_TIMEOUT", 5*time.Minute)
@@ -253,6 +353,27 @@ func envInt(name string, def int) (int, error) {
 		return 0, fmt.Errorf("invalid int for %s=%q: must be > 0", name, v)
 	}
 	return n, nil
+}
+
+func envUUIDs(name string) ([]uuid.UUID, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	ids := make([]uuid.UUID, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, err := uuid.Parse(part)
+		if err != nil {
+			return nil, fmt.Errorf("invalid UUID in %s=%q: %w", name, part, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }
 
 // requireFields returns the first missing field as a wrapped

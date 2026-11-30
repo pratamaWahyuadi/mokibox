@@ -82,7 +82,7 @@ func (s *dmFakeStore) GetDMTargetDevice(_ context.Context, userID uuid.UUID) (db
 	return s.GetDMDeviceByUser(context.Background(), userID)
 }
 
-func (s *dmFakeStore) IsDMMutualFollow(_ context.Context, _ db.IsDMMutualFollowParams) (bool, error) {
+func (s *dmFakeStore) IsDMRecipientAllowed(_ context.Context, _ db.IsDMRecipientAllowedParams) (bool, error) {
 	return s.eligible, nil
 }
 
@@ -223,9 +223,7 @@ func (s *dmFakeStore) LockActiveDMUser(_ context.Context, userID uuid.UUID) (uui
 }
 
 func (s *dmFakeStore) GetDMDeviceForUpdate(_ context.Context, arg db.GetDMDeviceForUpdateParams) (db.DmDevice, error) {
-	return s.GetDMDeviceByUserAndID(context.Background(), db.GetDMDeviceByUserAndIDParams{
-		UserID: arg.UserID, DeviceID: arg.DeviceID,
-	})
+	return s.GetDMDeviceByUserAndID(context.Background(), db.GetDMDeviceByUserAndIDParams(arg))
 }
 
 func (s *dmFakeStore) DeleteDMDevicesByUser(_ context.Context, userID uuid.UUID) (int64, error) {
