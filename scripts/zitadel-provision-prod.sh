@@ -169,9 +169,12 @@ done
 
 mk_user() {
   local pw
+  # Demo-account passwords come from the operator environment; when unset
+  # a random value is generated. Values are only written to the 0600
+  # $SECDIR/test-user-passwords file, never embedded in this script.
   case "$1" in
-    test1) pw="MokiTest1-A" ;;
-    test2) pw="MokiTest2-B" ;;
+    test1) pw="${MOKI_DEMO_TEST1_PASSWORD:-$(openssl rand -base64 18 | tr '+/' '-_')}" ;;
+    test2) pw="${MOKI_DEMO_TEST2_PASSWORD:-$(openssl rand -base64 18 | tr '+/' '-_')}" ;;
     *) pw=$(openssl rand -base64 18 | tr '+/' '-_') ;;
   esac
   local body; body="{\"username\":\"$1\",\"profile\":{\"given_name\":\"$1\",\"family_name\":\"MokiBox\"},\"email\":{\"email\":\"$1@example.local\",\"is_verified\":true},\"password\":{\"password\":\"$pw\",\"change_required\":false}}"
