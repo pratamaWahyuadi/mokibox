@@ -82,8 +82,8 @@ var (
 // drift across tests; tests that want different limits
 // can build their own ffprobeResult literal.
 const (
-	minDuration  = 1.0
-	maxDuration  = 180.0
+	minDuration = 1.0
+	maxDuration = 180.0
 	minDimension = 16
 	maxDimension = 4096
 	maxBitRate   = 25_000_000

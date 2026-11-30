@@ -41,10 +41,10 @@ func TestDeletePrefix_RejectsNoTrailingSlash(t *testing.T) {
 
 func TestDeletePrefix_RejectsBucketRootSlash(t *testing.T) {
 	cases := []string{
-		"/",     // single slash - would match every key
-		"//",    // double slash
-		"///",   // triple slash
-		"/////", // many slashes
+		"/",       // single slash - would match every key
+		"//",      // double slash
+		"///",     // triple slash
+		"/////",   // many slashes
 	}
 	for _, p := range cases {
 		err := (&R2Client{client: nil, bucket: "irrelevant"}).DeletePrefix(context.Background(), p)
