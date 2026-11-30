@@ -95,9 +95,8 @@ echo "$WEB_SEC" > "$SECDIR/zitadel-web-client-secret"; chmod 600 "$SECDIR/zitade
 
 echo "[5] app mokibox_spa (UserAgent/SPA, PKCE public)"
 SPA_ID=$(app_id mokibox_spa)
-SPA_REDIRECTS="[\"$API_BASE/callback\",\"$API_BASE/api/docs/oauth2-redirect.html\"]"
 if [ -z "${SPA_ID:-}" ] || [ "$SPA_ID" = "None" ]; then
-  SPA=$(api POST "/management/v1/projects/$PROJ_ID/apps/oidc" "$(wjson "{\"name\":\"mokibox_spa\",\"redirectUris\":$SPA_REDIRECTS,\"grantTypesList\":[0],\"responseTypesList\":[0],\"appType\":1,\"authMethodType\":2,\"accessTokenType\":1,\"devMode\":false}")")
+  SPA=$(api POST "/management/v1/projects/$PROJ_ID/apps/oidc" "$(wjson "{\"name\":\"mokibox_spa\",\"redirectUris\":[\"$API_BASE/callback\"],\"grantTypesList\":[0],\"responseTypesList\":[0],\"appType\":1,\"authMethodType\":2,\"accessTokenType\":1,\"devMode\":false}")")
   SPA_ID=$(echo "$SPA" | jqr "d['appId']")
   SPA_CID=$(echo "$SPA" | jqr "d['clientId']")
   if [ -z "${SPA_ID:-}" ] || [ "$SPA_ID" = "None" ]; then
@@ -108,8 +107,6 @@ else
   echo "  exists: appId=$SPA_ID"
   SPA_CID=$(app_clientid "$SPA_ID")
 fi
-# Keep Swagger OAuth redirect registered on existing installations too.
-api PUT "/management/v1/projects/$PROJ_ID/apps/$SPA_ID/oidc_config" "$(wjson "{\"redirectUris\":$SPA_REDIRECTS,\"grantTypesList\":[0],\"responseTypesList\":[0],\"appType\":1,\"authMethodType\":2,\"accessTokenType\":1,\"devMode\":false}")" >/dev/null
 printf 'SPA_APP_ID=%s\nSPA_CLIENT_ID=%s\n' "$SPA_ID" "$SPA_CID" >> "$IDS"
 
 echo "[6] app mokibox_api (API resource server)"
@@ -128,22 +125,6 @@ else
 fi
 printf 'API_APP_ID=%s\nAPI_CLIENT_ID=%s\n' "$APIA_ID" "$APIA_CID" >> "$IDS"
 
-echo "[6b] app mokibox_chat (Tuwunel OIDC, confidential)"
-CHAT_BASE="${CHAT_BASE:-https://chat.mokibox.my.id}"
-CHAT_ID=$(app_id mokibox_chat)
-if [ -z "${CHAT_ID:-}" ] || [ "$CHAT_ID" = "None" ]; then
-  # Tuwunel requires this exact Matrix SSO callback path.
-  CHAT=$(api POST "/management/v1/projects/$PROJ_ID/apps/oidc" "$(wjson "{\"name\":\"mokibox_chat\",\"redirectUris\":[\"$CHAT_BASE/_matrix/client/unstable/login/sso/callback/placeholder\"],\"grantTypesList\":[0],\"responseTypesList\":[0],\"appType\":0,\"authMethodType\":0,\"accessTokenType\":1,\"devMode\":false}")")
-  CHAT_ID=$(echo "$CHAT" | jqr "d['appId']"); CHAT_CID=$(echo "$CHAT" | jqr "d['clientId']"); CHAT_SEC=$(echo "$CHAT" | jqr "d.get('clientSecret','')")
-else
-  CHAT_CID=$(app_clientid "$CHAT_ID")
-  CHAT_SEC=$(cat "$SECDIR/zitadel-chat-client-secret" 2>/dev/null || api POST "/management/v1/projects/$PROJ_ID/apps/$CHAT_ID/oidc_config/_generate_client_secret" | jqr "d.get('clientSecret','')")
-fi
-api PUT "/management/v1/projects/$PROJ_ID/apps/$CHAT_ID/oidc_config" "$(wjson "{\"redirectUris\":[\"$CHAT_BASE/_matrix/client/unstable/login/sso/callback/$CHAT_CID\"],\"grantTypesList\":[0],\"responseTypesList\":[0],\"appType\":0,\"authMethodType\":0,\"accessTokenType\":1,\"devMode\":false}")" >/dev/null
-printf 'CHAT_APP_ID=%s\nCHAT_CLIENT_ID=%s\n' "$CHAT_ID" "$CHAT_CID" >> "$IDS"
-echo "$CHAT_SEC" > "$SECDIR/zitadel-chat-client-secret"; chmod 600 "$SECDIR/zitadel-chat-client-secret"
-echo "  chat clientId=$CHAT_CID"
-
 echo "[7] Actions V2 target (Opsi W: public https URL)"
 TGT=$(api POST /v2/actions/targets "$(wjson "{\"name\":\"mokibox-webhook\",\"restWebhook\":{\"interruptOnError\":false},\"endpoint\":\"$API_BASE/api/webhooks/zitadel\",\"timeout\":\"10s\"}")")
 TGT_ID=$(echo "$TGT" | jqr "d['id']")
@@ -160,20 +141,13 @@ else
   echo "  WARN: signingKey not in create response"
 fi
 
-echo "[8] Executions user.deactivated + user.removed -> target"
-for EVENT in user.deactivated user.removed; do
-  EXEC_BODY=$(printf '{"condition":{"event":{"event":"%s"}},"targets":["%s"]}' "$EVENT" "$TGT_ID")
-  EXEC=$(api PUT /v2/actions/executions "$(wjson "$EXEC_BODY")")
-  echo "  $EVENT: $(echo "$EXEC" | head -c 120)"
-done
+echo "[8] Execution user.deactivated -> target"
+EXEC_BODY=$(printf '{"condition":{"event":{"event":"user.deactivated"}},"targets":["%s"]}' "$TGT_ID")
+EXEC=$(api PUT /v2/actions/executions "$(wjson "$EXEC_BODY")")
+echo "  done: $(echo "$EXEC" | head -c 120)"
 
 mk_user() {
-  local pw
-  case "$1" in
-    test1) pw="MokiTest1-A" ;;
-    test2) pw="MokiTest2-B" ;;
-    *) pw=$(openssl rand -base64 18 | tr '+/' '-_') ;;
-  esac
+  local pw; pw=$(openssl rand -base64 18 | tr '+/' '-_')
   local body; body="{\"username\":\"$1\",\"profile\":{\"given_name\":\"$1\",\"family_name\":\"MokiBox\"},\"email\":{\"email\":\"$1@example.local\",\"is_verified\":true},\"password\":{\"password\":\"$pw\",\"change_required\":false}}"
   local resp; resp=$(api POST /v2beta/users/human "$(wjson "$body")")
   local uid; uid=$(echo "$resp" | jqr "d.get('userId','')")
