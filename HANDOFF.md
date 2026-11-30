@@ -55,8 +55,38 @@ Fase 10 + refactor-testability (PR #52) + PR #54 semua merged.
 > juga bagian "Riwayat domain API (pre-2026-11)" di bawah.
 
 MokiBox production live di VPS multi-tenant `43.157.227.130`,
-repo `/www/wwwroot/mokibox` (branch `deploy/aapanel` — bukan main,
-sesuai keputusan user: main bebas perubahan yang menyesuaikan aaPanel).
+repo `/www/wwwroot/mokibox`, **deploy dari branch `main`** (keputusan
+user 2026-11-30). Riwayat: dulu memakai branch `deploy/aapanel`; branch
+itu sudah tidak dipakai untuk deploy (VPS sudah di `main` sejak ~2026-11-24).
+
+### Prosedur deploy (dari `main`)
+Akses agent: SSH key `root@43.157.227.130:22` (alias lokal
+`mokibox-vps`). Snapshot `docker ps` sebelum & sesudah — container
+tenant lain tidak boleh berubah.
+```
+cd /www/wwwroot/mokibox
+git fetch origin && git status --short     # working tree harus bersih (kecuali .env*)
+git switch main && git pull --ff-only
+F="-f docker-compose.yml -f docker-compose.override.yml -f docker-compose.ports.yml"
+docker compose $F up -d --dry-run          # lihat apa yang akan di-recreate
+docker compose $F build api-gateway transcoder-worker   # hanya kalau kode Go berubah
+docker compose $F up -d api-gateway transcoder-worker
+curl -s -o /dev/null -w '%{http_code}\n' https://api.mokibox.my.id/healthz   # 200
+```
+- Build multi-stage lama → jalankan via `nohup ... > /tmp/deploy.log 2>&1 &`.
+- Memori host sempit (~2.4Gi available, tanpa swap): build satu
+  service sekaligus, jangan paralel.
+- Env var baru di `.env.example` → tambahkan ke `.env` VPS dulu
+  (generate on-VPS, jangan lewat chat), lalu `up -d --force-recreate`.
+- Migrasi DB (`migrations/`) forward-only, manual per file → cek dulu
+  apakah ada file baru sejak deploy terakhir; apply SEBELUM recreate
+  gateway (target `make db-migrate*` di Makefile, mis.
+  `db-migrate-avatar`). `scripts/bootstrap_db.sh` hanya untuk role DB.
+- Verifikasi 2026-11-30: HEAD `bcb5218` (PR #91), subnet
+  `mokibox_backend` = 192.168.144.0/20 (PR #88) sudah aktif, dry-run
+  tidak me-recreate apa pun; image gateway/worker dibangun 2026-11-24 —
+  aman karena semua PR Go sejak itu (#82, #85, #86) sudah di-revert
+  (#87, #89, #91), jadi tidak ada perubahan kode Go bersih.
 
 ### Topologi
 - Edge: aaPanel nginx host (port 80/443) — `mokibox-nginx` TIDAK jalan

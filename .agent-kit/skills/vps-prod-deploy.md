@@ -143,9 +143,9 @@ Berurutan, jangan lompat:
 
 - Semua deviasi dari planning doc (path beda, endpoint beda,
   branch beda) dicatat di HANDOFF/commit message — jangan silent.
-- Perubahan prod (compose overlay, dsb.) di branch deploy
-  terpisah sesuai konvensi repo, bukan main; merge = keputusan
-  user, jangan self-merge.
+- Perubahan prod (compose overlay, dsb.) lewat branch + PR sesuai
+  konvensi repo (MokiBox: VPS deploy dari `main`); merge =
+  keputusan user, jangan self-merge.
 - Post-deploy checklist: cron renewal cert ada (`crontab -l |
   grep acme`), HANDOFF updated (domain, IP, tanggal, gotcha),
   password/token yang ter-selip di transcript dirotasi.
