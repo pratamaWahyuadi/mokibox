@@ -2928,6 +2928,11 @@
           "webrtc_url": {
             "type": "string",
             "format": "uri"
+          },
+          "replay_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "MediaMTX recording list for this path; pick a start/duration span and request the MP4 from /playback/get."
           }
         }
       },

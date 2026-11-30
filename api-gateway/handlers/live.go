@@ -97,6 +97,7 @@ type liveStreamJSON struct {
 	IsLive      bool       `json:"is_live"`
 	HLSURL      string     `json:"hls_url,omitempty"`
 	WebRTCURL   string     `json:"webrtc_url,omitempty"`
+	ReplayURL   string     `json:"replay_url,omitempty"`
 }
 
 type createLiveStreamResponse struct {
@@ -161,6 +162,7 @@ func (h *LiveHandler) CreateStream(c echo.Context) error {
 			IsLive:      false,
 			HLSURL:      h.hlsURL(stream.Path),
 			WebRTCURL:   h.webRTCURL(stream.Path),
+			ReplayURL:   h.replayURL(stream.Path),
 		},
 		RTMPURL:        h.rtmpURL(stream.Path),
 		PublishToken:   token,
@@ -268,6 +270,7 @@ func (h *LiveHandler) ListStreams(c echo.Context) error {
 			IsLive:      r.Status != "ended" && live[r.Path],
 			HLSURL:      h.hlsURL(r.Path),
 			WebRTCURL:   h.webRTCURL(r.Path),
+			ReplayURL:   h.replayURL(r.Path),
 		})
 	}
 	return shared.RespondOK(c, map[string]any{"streams": out})
@@ -303,6 +306,7 @@ func (h *LiveHandler) GetStream(c echo.Context) error {
 			IsLive:      isLive,
 			HLSURL:      h.hlsURL(row.Path),
 			WebRTCURL:   h.webRTCURL(row.Path),
+			ReplayURL:   h.replayURL(row.Path),
 		},
 	})
 }
@@ -594,6 +598,15 @@ func (h *LiveHandler) hlsURL(path string) string {
 
 func (h *LiveHandler) webRTCURL(path string) string {
 	return strings.TrimRight(h.Cfg.LivePublicURL, "/") + "/" + path
+}
+
+// replayURL points at the MediaMTX recording list for this path. The
+// list contains start/duration spans; the demo picks one and requests
+// the MP4 from /playback/get. Keeping the URL in the API response means
+// clients do not have to hardcode the playback host or path format
+// (planning/04_api_contracts.md:246).
+func (h *LiveHandler) replayURL(path string) string {
+	return strings.TrimRight(h.Cfg.LivePublicURL, "/") + "/playback/list?path=" + url.QueryEscape(path)
 }
 
 func nullTimePtr(t sql.NullTime) *time.Time {

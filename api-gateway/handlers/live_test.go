@@ -380,6 +380,10 @@ func TestLiveListStreamsIncludeEndedForReplay(t *testing.T) {
 	if len(env.Data.Streams) != 1 || env.Data.Streams[0].Status != "ended" || env.Data.Streams[0].IsLive {
 		t.Fatalf("streams = %+v, want one ended non-live replay candidate", env.Data.Streams)
 	}
+	wantReplay := "https://live.test/playback/list?path=" + path
+	if env.Data.Streams[0].ReplayURL != wantReplay {
+		t.Fatalf("replay_url = %q, want %q", env.Data.Streams[0].ReplayURL, wantReplay)
+	}
 	bad := httptest.NewRecorder()
 	e.ServeHTTP(bad, httptest.NewRequest(http.MethodGet, "/api/live/streams?include_ended=perhaps", nil))
 	if bad.Code != http.StatusBadRequest {

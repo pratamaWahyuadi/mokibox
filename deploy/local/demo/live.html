@@ -193,7 +193,7 @@
     if(window.Hls && Hls.isSupported()){
       hls = new Hls({liveDuration:3});
       hls.loadSource(url); hls.attachMedia(v);
-      hls.on(Hls.Events.MANIFEST_PARSED,()=>{ hlsRetries=0; v.play().catch(()=>{}); setWatch(true); });
+      hls.on(Hls.Events.MANIFEST_PARSED,()=>{ hlsRetries=0; v.play().then(()=>setWatch(true)).catch(()=>setWatch(false)); });
       hls.on(Hls.Events.ERROR,(_,d)=>{
         if(!d.fatal) return;
         // The first HLS request creates the muxer and can return 5xx for a
@@ -201,7 +201,7 @@
         if(hlsRetries<4){ hlsRetries++; setTimeout(watchHLS,2000); }
         else setWatch(false);
       });
-    } else if(v.canPlayType('application/vnd.apple.mpegurl')){ v.src=url; v.play().catch(()=>{}); setWatch(true); }
+    } else if(v.canPlayType('application/vnd.apple.mpegurl')){ v.src=url; v.play().then(()=>setWatch(true)).catch(()=>setWatch(false)); }
     else log('Browser tidak mendukung HLS');
   }
 
@@ -217,8 +217,7 @@
       const v = el('player');
       if(!v.srcObject) v.srcObject = new MediaStream();
       v.srcObject.addTrack(e.track);
-      v.play().catch(()=>{});
-      setWatch(true);
+      v.play().then(()=>setWatch(true)).catch(()=>setWatch(false));
     };
     const offer = await whepPC.createOffer();
     await whepPC.setLocalDescription(offer);
@@ -252,16 +251,19 @@
   async function playReplay(s){
     s = s || stream;
     if(!s){ alert('Pilih stream yang sudah berakhir dari daftar.'); return; }
+    // The API returns replay_url so the demo does not hardcode the playback
+    // host. Older API responses fall back to the local demo host.
+    const listURL = s.replay_url || (LIVE+'/playback/list?path='+encodeURIComponent(s.path));
+    const getURL = listURL.replace('/playback/list?', '/playback/get?');
     for(let attempt=0;attempt<6;attempt++){
       try{
-        const r = await fetch(LIVE+'/playback/list?path='+encodeURIComponent(s.path));
+        const r = await fetch(listURL);
         if(!r.ok) throw new Error('HTTP '+r.status);
         const spans = await r.json();
         if(spans.length){
           const start = spans[0].start;
           const duration = spans.reduce((sum,x)=>sum+Number(x.duration||0),0);
-          const url = LIVE+'/playback/get?path='+encodeURIComponent(s.path)+
-            '&start='+encodeURIComponent(start)+'&duration='+duration+'&format=mp4';
+          const url = getURL+'&start='+encodeURIComponent(start)+'&duration='+duration+'&format=mp4';
           const v = el('replay');
           v.srcObject=null; v.src=url; v.load();
           await v.play().catch(()=>{});
@@ -280,7 +282,7 @@
     stream = s;
     el('publish').innerHTML='<p class="muted">Stream terpilih: <code>'+esc(s.path)+'</code> ('+esc(s.status)+')</p>';
     if(s.status==='ended'){ setWatch(false); await playReplay(s); }
-    else { setWatch(s.is_live); watchHLS(); }
+    else { setWatch(false); watchHLS(); }
   }
 
   async function loadStreams(){
