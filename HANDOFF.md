@@ -103,6 +103,21 @@ curl -s -o /dev/null -w '%{http_code}\n' https://api.mokibox.my.id/healthz   # 2
   tidak me-recreate apa pun; image gateway/worker dibangun 2026-11-24 —
   aman karena semua PR Go sejak itu (#82, #85, #86) sudah di-revert
   (#87, #89, #91), jadi tidak ada perubahan kode Go bersih.
+- **Deploy 2026-11-30 (PR #92, #93, #95)** — HEAD `b12df7d`:
+  migrasi 016 diterapkan 2x (idempoten), `.env` + `TRUSTED_PROXY_CIDRS=
+  127.0.0.1/32,::1/128,192.168.144.1/32`, `SEARCH_RATE_LIMIT_PER_MIN=60`,
+  `FEED_RATE_LIMIT_PER_MIN=120`; hanya `api-gateway` di-recreate
+  (image `23a5b67d7277`; worker tidak berubah). Backup:
+  `/root/mokibox-backups/20261130-deploy/` (pg_dump, .env, daftar
+  tenant); rollback image: `mokibox-api-gateway:rollback-20261130`.
+  Terverifikasi: search/feed anonim 200, token rusak 401, limiter per-IP
+  (bucket terpisah antar IP), `Vary: Authorization`, 19 container tenant
+  tidak berubah. BELUM: smoke authed (JWT test1) di prod.
+- **Gotcha compose**: `api-gateway` memakai daftar `environment:`
+  EKSPLISIT — env baru di `shared/config.go` WAJIB ditambahkan juga ke
+  `docker-compose.yml`, kalau tidak nilai `.env` tidak sampai container
+  (kasus PR #92 → fix #95). Cek: `docker inspect mokibox-api-gateway
+  --format '{{range .Config.Env}}{{println .}}{{end}}' | grep <KEY>`.
 
 ### Topologi
 - Edge: aaPanel nginx host (port 80/443) — `mokibox-nginx` TIDAK jalan
