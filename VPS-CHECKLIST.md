@@ -1,0 +1,147 @@
+# Checklist Upload ke VPS (untuk teman/reviewer)
+
+Dokumen ini hanya panduan. **Jangan jalankan `docker-compose.local.yml` di VPS.**
+Stack lokal sudah lolos QC: 12 PASS, 0 FAIL; 34 OK demo; 0 vulnerability;
+E2E Live + Replay, Shop, dan Chat berhasil.
+
+## 1. Siapkan DNS, TLS, dan firewall
+
+Arahkan DNS berikut ke IP VPS:
+
+- `api.mokibox.my.id`
+- `auth.mokibox.my.id`
+- `chat.mokibox.my.id`
+- `live.mokibox.my.id`
+
+Siapkan sertifikat TLS pada path yang dipakai `deploy/nginx/default.conf`.
+Buka firewall:
+
+- `80/tcp`, `443/tcp` — HTTP/HTTPS
+- `1935/tcp` — RTMP ingest
+- `8189/udp` — WebRTC ICE
+- `8890/udp` — SRT
+
+Jangan expose PostgreSQL/Redis/MediaMTX API ke internet.
+
+## 2. Isi `.env` production
+
+Mulai dari `.env.example`, lalu isi semua `change-me-*` dan `replace-with-*`.
+Wajib benar:
+
+```dotenv
+API_BASE_URL=https://api.mokibox.my.id
+DM_E2EE_ENABLED=true
+MARKETPLACE_ENABLED=true
+LIVE_ENABLED=true
+LIVE_RTMP_HOST=live.mokibox.my.id
+LIVE_PUBLIC_URL=https://live.mokibox.my.id
+TUWUNEL_SERVER_NAME=chat.mokibox.my.id
+TUWUNEL_PUBLIC_URL=https://chat.mokibox.my.id
+```
+
+Gunakan secret acak untuk database, Redis, `MEDIA_TOKEN_SECRET`, dan
+`LIVE_AUTH_SECRET` (`openssl rand -hex 32`). Jangan memakai `.env` lokal atau
+credential demo. `ZITADEL_SPA_CLIENT_ID` diperlukan agar tombol Authorize di
+Swagger bekerja.
+
+## 3. Zitadel dan migrasi
+
+Zitadel berjalan di compose project terpisah. Setelah Zitadel sehat:
+
+```bash
+bash scripts/zitadel-provision-prod.sh
+```
+
+Script membuat/mencocokkan app web, SPA (termasuk redirect Swagger), API,
+chat Tuwunel, serta execution `user.deactivated` dan `user.removed`.
+Callback chat harus:
+
+```text
+https://chat.mokibox.my.id/_matrix/client/unstable/login/sso/callback/<ZITADEL_CHAT_CLIENT_ID>
+```
+
+Terapkan seluruh migrasi secara berurutan pada database production **setelah
+backup**. Migrasi `009–011` (DM), `012–016` (Marketplace), dan `017` (Live)
+wajib ada sebelum fitur diaktifkan.
+
+## 4. Start production-safe
+
+```bash
+make up
+```
+
+`make up` memakai `docker-compose.yml` + `docker-compose.ports.yml` secara
+eksplisit, sehingga `docker-compose.override.yml` lokal tidak ikut termuat.
+Untuk pemeriksaan konfigurasi tanpa menjalankan container:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.ports.yml config -q
+```
+
+Jangan pernah memakai `down -v` pada database production.
+
+## 5. Verifikasi HTTP dan Swagger
+
+```bash
+curl https://api.mokibox.my.id/healthz
+curl https://api.mokibox.my.id/api/docs/config.json
+curl https://chat.mokibox.my.id/_matrix/client/versions
+curl -I https://api.mokibox.my.id/demo/
+curl https://chat.mokibox.my.id/config.json
+```
+
+Hasil `/healthz` harus `{"status":"ok"}`. `api/docs/config.json` harus berisi SPA
+client ID production, bukan client ID laptop lokal. `chat.../config.json`
+harus berisi `default_server_config` ke `https://chat.mokibox.my.id`.
+
+Di Swagger (`https://api.mokibox.my.id/api/docs/`):
+
+1. Klik **Authorize**, login dengan user production yang disiapkan.
+2. `GET /api/users/me` harus 200 dengan envelope `{"data": ...}`.
+3. Marketplace: create listing → upload-intent → PUT foto → confirm → browse.
+4. Contact seller harus 200 dengan `listing_id`, `seller_user_id`, `created`.
+5. Live create harus 201 dengan `stream`, `rtmp_url`, `publish_token`.
+
+## 6. Verifikasi Live dan Replay
+
+1. Publish OBS ke `<rtmp_url>?token=<publish_token>`.
+2. `GET /api/live/streams` harus menampilkan `is_live=true`.
+3. `hls_url` harus menghasilkan playlist HLS.
+4. Stop stream dua kali; keduanya harus 200/idempoten.
+5. `GET /api/live/streams?include_ended=true` harus menampilkan status `ended`.
+6. Ambil rekaman:
+   `GET https://live.mokibox.my.id/playback/list?path=<path>`, lalu unduh URL
+   `/playback/get?...&format=mp4`. File harus MP4 dan dapat diputar.
+
+Perhatikan kapasitas volume `liverecordings`; retensi default 24 jam.
+
+## 7. Verifikasi Chat
+
+- Element sudah di-host oleh compose di `https://chat.mokibox.my.id/` dan
+  homeserver sudah dipatok di `deploy/element/config.json`.
+- Setelah Zitadel + Tuwunel sehat, buat room demo sekali (jalankan di VPS):
+
+  ```bash
+  LOCAL=0 bash scripts/local/chat-room-provision.sh
+  ```
+
+  Script menulis `deploy/local/demo/matrix-room.json`; file ini dipakai tombol
+  **Masuk & Buka Chat** di halaman demo.
+- Buka `https://api.mokibox.my.id/demo/chat.html`, klik
+  **🔐 Masuk & Buka Chat**, login `test1` / `MokiTest1-A`. Room terenkripsi
+  harus langsung terbuka tanpa memilih homeserver.
+- Buka halaman yang sama di Incognito, login `test2` / `MokiTest2-B`, lalu
+  kirim pesan dua arah. Login kedua akun dulu sebelum mengirim pesan.
+- Cek juga `https://chat.mokibox.my.id/config.json`; `default_server_config`
+  harus menunjuk ke `https://chat.mokibox.my.id`.
+- Untuk Shop → DM, lakukan Contact Seller lalu jalankan smoke DM pada
+  environment yang memang ditujukan untuk VPS. Jangan memakai token demo lokal.
+
+## 8. Go-live dan rollback
+
+- Simpan log `docker compose logs api-gateway mediamtx tuwunel` jika ada error.
+- Rollback aplikasi dengan menjalankan image versi sebelumnya; **jangan hapus
+  volume** PostgreSQL/RustFS/liverecordings.
+- Backup database dan volume sebelum upgrade berikutnya.
+
+Tidak ada perubahan GitHub/VPS yang dilakukan dari sesi perbaikan lokal ini.

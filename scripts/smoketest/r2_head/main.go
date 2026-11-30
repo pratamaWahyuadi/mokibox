@@ -4,7 +4,8 @@
 // assert object presence/absence without printing secrets.
 //
 // Usage:
-//   go run ./scripts/smoketest/r2_head -key uploads/<uid>/x.bin
+//
+//	go run ./scripts/smoketest/r2_head -key uploads/<uid>/x.bin
 package main
 
 import (

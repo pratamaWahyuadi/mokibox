@@ -142,6 +142,9 @@ func LoadAPI() (*APIConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if expiry <= 0 {
+		return nil, fmt.Errorf("PRESIGN_UPLOAD_EXPIRY must be > 0, got %s", expiry)
+	}
 	c.PresignUploadExpiry = expiry
 
 	// Fitur A (K5): rate-limit and trusted-proxy config

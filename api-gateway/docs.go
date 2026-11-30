@@ -18,6 +18,7 @@ package main
 import (
 	_ "embed"
 	"net/http"
+	"os"
 
 	"github.com/labstack/echo/v4"
 )
@@ -53,6 +54,12 @@ var oauth2RedirectJS []byte
 // documentation, and anonymous reads keep Swagger UI usable for anyone
 // (including security reviewers probing the API surface).
 func registerDocsRoutes(e *echo.Echo) {
+	// Public, non-secret UI configuration. Keeping the PKCE client ID here
+	// avoids hardcoding a local Zitadel app into the embedded HTML.
+	e.GET("/api/docs/config.json", func(c echo.Context) error {
+		clientID := os.Getenv("ZITADEL_SPA_CLIENT_ID")
+		return c.JSON(http.StatusOK, map[string]string{"oauth_client_id": clientID})
+	})
 	e.GET("/api/docs/swagger.json", func(c echo.Context) error {
 		return c.Blob(http.StatusOK, "application/json", swaggerJSON)
 	})

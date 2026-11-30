@@ -2,6 +2,7 @@ package shared
 
 import (
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,30 @@ func TestR2KeyGuards(t *testing.T) {
 			t.Error("expected error for zero expiry")
 		}
 	})
+}
+
+func TestPresignPutSizedSignsContentLength(t *testing.T) {
+	c, err := NewR2Client(t.Context(), R2Config{
+		AccountID: "acct", AccessKeyID: "key", SecretAccessKey: "secret",
+		Bucket: "bucket", Endpoint: "http://localhost:9000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.PresignPutSized(t.Context(), "marketplace/listings/photo.png", "image/png", 12345, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signed := u.Query().Get("X-Amz-SignedHeaders"); !strings.Contains(signed, "content-length") {
+		t.Fatalf("signed headers = %q, want content-length", signed)
+	}
+	if _, err := c.PresignPutSized(t.Context(), "k", "image/png", 0, time.Minute); err == nil {
+		t.Fatal("zero size must be rejected")
+	}
 }
 
 func TestMapR2Error_NotFoundBecomesSentinel(t *testing.T) {
