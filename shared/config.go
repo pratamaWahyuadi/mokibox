@@ -61,10 +61,6 @@ type APIConfig struct {
 	// Upload intent (presigned PUT expiry)
 	PresignUploadExpiry time.Duration
 
-	// Direct messages remain disabled unless explicitly enabled.
-	DME2EEEnabled bool
-	DMInboxTTL    time.Duration
-
 	// Auth-optional endpoint rate limits (Fitur A, K5).
 	// Per-minute refill rates for /api/search and
 	// /api/feed/home; empty or invalid env values fall
@@ -147,23 +143,6 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, err
 	}
 	c.PresignUploadExpiry = expiry
-
-	dmEnabled := false
-	if raw := os.Getenv("DM_E2EE_ENABLED"); raw != "" {
-		dmEnabled, err = strconv.ParseBool(raw)
-		if err != nil {
-			return nil, fmt.Errorf("invalid boolean for DM_E2EE_ENABLED=%q: %w", raw, err)
-		}
-	}
-	c.DME2EEEnabled = dmEnabled
-
-	c.DMInboxTTL, err = envDuration("DM_INBOX_TTL", 168*time.Hour)
-	if err != nil {
-		return nil, err
-	}
-	if c.DME2EEEnabled && c.DMInboxTTL != 168*time.Hour {
-		return nil, fmt.Errorf("DM_INBOX_TTL must be 168h when DM_E2EE_ENABLED=true")
-	}
 
 	// Fitur A (K5): rate-limit and trusted-proxy config
 	// for /api/search and /api/feed/home. Deliberately
@@ -281,24 +260,6 @@ func envInt(name string, def int) (int, error) {
 	return n, nil
 }
 
-// envIntLenient parses an int env var, falling back to def
-// when unset OR invalid (K5: the search/feed limiter config
-// must never crash the gateway - unlike envInt above, a
-// present-but-invalid value is tolerated with a warning
-// log). A non-positive value is treated as invalid.
-func envIntLenient(name string, def int) int {
-	v := os.Getenv(name)
-	if v == "" {
-		return def
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
-		fmt.Fprintf(os.Stderr, "warning: invalid int for %s=%q, using default %d\n", name, v, def)
-		return def
-	}
-	return n
-}
-
 // requireFields returns the first missing field as a wrapped
 // error. Pair-form: name, value, name, value, ... (variadic
 // for clarity at call site).
@@ -327,4 +288,22 @@ func ParseIntFromEnv(name string, def int) (int, error) {
 		return 0, fmt.Errorf("invalid int for %s=%q: %w", name, v, err)
 	}
 	return n, nil
+}
+
+// envIntLenient parses an int env var, falling back to def
+// when unset OR invalid (K5: the search/feed limiter config
+// must never crash the gateway - unlike envInt above, a
+// present-but-invalid value is tolerated with a warning
+// log). A non-positive value is treated as invalid.
+func envIntLenient(name string, def int) int {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		fmt.Fprintf(os.Stderr, "warning: invalid int for %s=%q, using default %d\n", name, v, def)
+		return def
+	}
+	return n
 }
