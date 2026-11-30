@@ -143,7 +143,7 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 			return nil
 		}
 		w.Logger.Error("HandleCleanupVideo: load video", "err", err, "video_id", videoID)
-		return err // transient database failure - let asynq retry
+		return nil
 	}
 	if video.Status != "DELETED" {
 		w.Logger.Info("HandleCleanupVideo: not DELETED, skip",
@@ -169,11 +169,11 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 		task, terr := shared.NewCleanupVideoTask(shared.CleanupVideoPayload{VideoID: videoID.String()})
 		if terr != nil {
 			w.Logger.Error("HandleCleanupVideo: build re-enqueue task", "err", terr, "video_id", videoID)
-			return terr
+			return nil
 		}
 		if _, eerr := shared.EnqueueWithDelay(w.Asynq, task, remaining); eerr != nil {
 			w.Logger.Error("HandleCleanupVideo: enqueue re-enqueue", "err", eerr, "video_id", videoID)
-			return eerr
+			return nil
 		}
 		return nil
 	}

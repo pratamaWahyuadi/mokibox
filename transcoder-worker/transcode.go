@@ -27,9 +27,9 @@
 //     has a WHERE status='PROCESSING' guard, but
 //     cleaning up the orphans here is cheaper than
 //     relying on the 24h cleanup job for every race.
-//  10. MarkVideoReady. The WHERE guard makes the flip
+// 10. MarkVideoReady. The WHERE guard makes the flip
 //     idempotent against the race above.
-//  11. Enqueue cleanup:objects for the raw R2 key.
+// 11. Enqueue cleanup:objects for the raw R2 key.
 //
 // Retry policy (PRD FR-VIDEO-08, LLD section 8):
 //   - transient failure (download / transcode / upload)
