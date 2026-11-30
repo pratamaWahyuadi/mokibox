@@ -4965,7 +4965,8 @@
               "open",
               "dismissed",
               "resolved"
-            ]
+            ],
+            "description": "open = not reviewed; dismissed = reviewed, no action; resolved = moderator took action."
           },
           "resolution": {
             "type": "string",
@@ -4973,7 +4974,8 @@
             "enum": [
               "dismissed",
               "resolved"
-            ]
+            ],
+            "description": "dismissed = report rejected; resolved = action taken. Uses the existing status column; moderator is from MARKETPLACE_MODERATOR_USER_IDS."
           },
           "review_note": {
             "type": "string"
@@ -5038,7 +5040,8 @@
             "enum": [
               "dismissed",
               "resolved"
-            ]
+            ],
+            "description": "dismissed = no action; resolved = action taken. No new status value or migration."
           },
           "note": {
             "type": "string",

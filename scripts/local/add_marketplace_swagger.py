@@ -9,14 +9,20 @@ P = "api-gateway/docs/swagger.json"
 d = json.load(open(P), object_pairs_hook=collections.OrderedDict)
 
 # --- 1. environment-independent OAuth scopes ---
-urn = [s for s in d["components"]["securitySchemes"]["zitadelOAuth"]["flows"]["authorizationCode"]["scopes"] if s.startswith("urn:zitadel:")]
-for u in urn:
-    del d["components"]["securitySchemes"]["zitadelOAuth"]["flows"]["authorizationCode"]["scopes"][u]
-d["security"] = [{"zitadelOAuth": ["openid", "profile", "email"]}]
+# Only rewrite global security when generating marketplace paths into a
+# spec that does not have them yet; an existing contract may carry other
+# deliberate scopes and must be preserved.
+if not any(p.startswith("/api/marketplace") for p in d["paths"]):
+    urn = [s for s in d["components"]["securitySchemes"]["zitadelOAuth"]["flows"]["authorizationCode"]["scopes"] if s.startswith("urn:zitadel:")]
+    for u in urn:
+        del d["components"]["securitySchemes"]["zitadelOAuth"]["flows"]["authorizationCode"]["scopes"][u]
+    d["security"] = [{"zitadelOAuth": ["openid", "profile", "email"]}]
 
 S = d["components"]["schemas"]
 def schema(name, obj):
-    S[name] = obj
+    # Existing hand-tuned responses/schemas stay authoritative; this
+    # script only fills in definitions that are not present yet.
+    S.setdefault(name, obj)
 
 def props(req, **kw):
     return {"type": "object", "required": req, "properties": kw}
@@ -88,14 +94,19 @@ schema("MarketplaceContactData", env(props(["listing_id", "seller_user_id", "cre
 schema("MarketplaceReport", props(["id", "listing_id", "reporter_user_id", "reason", "status"],
     id={"type": "string", "format": "uuid"}, listing_id={"type": "string", "format": "uuid"},
     reporter_user_id={"type": "string", "format": "uuid"}, reason={"type": "string"},
-    details={"type": "string"}, status={"type": "string"},
-    resolution={"type": "string", "nullable": True}, review_note={"type": "string"},
+    details={"type": "string"},
+    status={"type": "string", "enum": ["open", "dismissed", "resolved"],
+            "description": "open = not reviewed; dismissed = reviewed, no action; resolved = moderator took action."},
+    resolution={"type": "string", "nullable": True, "enum": ["dismissed", "resolved"],
+                "description": "dismissed = report rejected; resolved = action taken. Uses the existing status column; moderator is from MARKETPLACE_MODERATOR_USER_IDS."},
+    review_note={"type": "string"},
     reviewed_at={"type": "string", "format": "date-time", "nullable": True},
     created_at={"type": "string", "format": "date-time"}))
 schema("MarketplaceReportPage", page(envelope_ref("MarketplaceReport")))
-schema("MarketplaceReviewRequest", props(["status", "resolution"],
-    status={"type": "string", "enum": ["reviewed", "dismissed", "actioned"]},
-    resolution={"type": "string"}, review_note={"type": "string", "maxLength": 1000}))
+schema("MarketplaceReviewRequest", props(["resolution"],
+    resolution={"type": "string", "enum": ["dismissed", "resolved"],
+                "description": "dismissed = no action; resolved = action taken. No new status value or migration."},
+    note={"type": "string", "maxLength": 1000}))
 
 # --- 3. response shorthands ---
 def R200(ref): return dataresp(ref, "OK")
@@ -179,15 +190,34 @@ paths["/api/marketplace/listings/{id}/contact"] = {
     "post": op(T, "marketplaceContact", "Create/reuse/renew a buyer-to-seller DM permission grant.",
         {"200": R200(envelope_ref("MarketplaceContactData")), "201": R201(envelope_ref("MarketplaceContactData"))}, params=[pathparam("id", "Listing UUID")], errs=err("400", "401", "404", "429", "500")),
     "delete": op(T, "marketplaceContactRevoke", "Revoke own contact grant; purge pair inbox if no other authorization remains.",
-        {"204": {"description": "Revoked"}}, params=[pathparam("id", "Listing UUID")], errs=err("400", "401", "404", "500"))}
+        {"200": dataresp(env(props([], listing_id={"type": "string", "format": "uuid"},
+                                   revoked={"type": "boolean"})),
+                         "Grant revoked; revoked reports whether an active grant was removed.")},
+        params=[pathparam("id", "Listing UUID")], errs=err("400", "401", "404", "500"))}
 paths["/api/marketplace/moderation/reports"] = {"get": op(T, "marketplaceListReports", "List reports for moderation (moderator only).",
     {"200": R200(envelope_ref("MarketplaceReportPage"))}, params=[queryparam("status"), queryparam("limit", "integer"), queryparam("cursor")], errs=err("401", "403", "500"))}
 paths["/api/marketplace/moderation/reports/{id}/review"] = {"post": op(T, "marketplaceReviewReport", "Review a report (moderator only).",
     {"200": R200(env(envelope_ref("MarketplaceReport")))}, params=[pathparam("id", "Report UUID")], body=envelope_ref("MarketplaceReviewRequest"), errs=err("400", "401", "403", "404", "500"))}
 
-for p, ops in paths.items():
-    d["paths"][p] = ops
+# Patch the moderation contract on both fresh and already-generated specs.
+# D3: use the existing status column; "dismissed" = no action,
+# "resolved" = action taken, reviewer comes from the moderator env list.
+S["MarketplaceReport"]["properties"]["status"] = {
+    "type": "string", "enum": ["open", "dismissed", "resolved"],
+    "description": "open = not reviewed; dismissed = reviewed, no action; resolved = moderator took action."}
+S["MarketplaceReport"]["properties"]["resolution"] = {
+    "type": "string", "nullable": True, "enum": ["dismissed", "resolved"],
+    "description": "dismissed = report rejected; resolved = action taken. Uses the existing status column; moderator is from MARKETPLACE_MODERATOR_USER_IDS."}
+S["MarketplaceReviewRequest"] = props(["resolution"],
+    resolution={"type": "string", "enum": ["dismissed", "resolved"],
+                "description": "dismissed = no action; resolved = action taken. No new status value or migration."},
+    note={"type": "string", "maxLength": 1000})
 
-json.dump(d, open(P, "w"), indent=2, ensure_ascii=False)
+for p, ops in paths.items():
+    d["paths"].setdefault(p, ops)
+
+with open(P, "w") as f:
+    json.dump(d, f, indent=2, ensure_ascii=False)
+    f.write("\n")
 print("marketplace paths now:", sum(1 for p in d["paths"] if "marketplace" in p))
 print("total paths:", len(d["paths"]))

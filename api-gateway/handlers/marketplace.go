@@ -211,6 +211,11 @@ type marketplaceReportResponse struct {
 	Created  bool `json:"created"`
 }
 
+// marketplaceReviewRequest uses the existing status column: "dismissed"
+// means the report was reviewed and no action was taken, "resolved" means
+// the moderator took action on the listing. Review is restricted to
+// MARKETPLACE_MODERATOR_USER_IDS; no new status value or migration is
+// needed for either resolution.
 type marketplaceReviewRequest struct {
 	Resolution string `json:"resolution" validate:"required,oneof=dismissed resolved"`
 	Note       string `json:"note" validate:"max=1000"`
@@ -1245,6 +1250,11 @@ func (h *MarketplaceHandler) ContactSeller(c echo.Context) error {
 	return shared.RespondOK(c, marketplaceContactResponse{ListingID: listingID, SellerID: sellerID, Created: created})
 }
 
+// RevokeContact makes the grant sticky-revoked for this listing only.
+// It deliberately does NOT insert a dm_blocks row: planning/15_marketplace_v1
+// keeps revocation scoped to the listing and purges the pair's queued
+// ciphertext only when no other active grant or mutual follow authorises
+// the pair. Two-way dm_blocks are owned by the DM block endpoints.
 func (h *MarketplaceHandler) RevokeContact(c echo.Context) error {
 	if h.Queries == nil || h.Run == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "marketplace contact is not configured"))
