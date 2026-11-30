@@ -1,0 +1,72 @@
+# MediaMTX v1.15.5 configuration for MokiBox live streaming.
+#
+# Ingest:  RTMP  rtmp://<host>:1935/<path>?token=<publish_token>
+# View:    HLS   https://<host>/hls/<path>/index.m3u8
+#          WebRTC https://<host>/<path>
+#
+# Auth is delegated to the api-gateway through
+# authHTTPAddress, which is injected by docker-compose via
+# MTX_AUTHHTTPADDRESS (it carries the shared secret, so it
+# must not live in this file). The control API is excluded
+# from auth because it is only reachable on the internal
+# Docker network (the api-gateway uses it for liveness).
+
+logLevel: info
+logDestinations: [stdout]
+
+# Control API - internal only (not published by compose).
+api: yes
+apiAddress: :9997
+
+metrics: no
+pprof: no
+
+# Ingest protocols.
+rtsp: no
+rtmp: yes
+rtmpAddress: :1935
+srt: yes
+srtAddress: :8890
+
+# HLS delivery (through nginx /hls/).
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+hlsAlwaysRemux: no
+
+# WebRTC delivery (through nginx /).
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigins: ["*"]
+webrtcAdditionalHosts: [live.mokibox.my.id]
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: yes
+
+# Recording + replay. Files live on a persistent Docker volume and are served
+# by MediaMTX's playback server through nginx /playback/. Retention can be
+# overridden with MTX_RECORDDELETEAFTER (default 24h).
+playback: yes
+playbackAddress: :9996
+
+pathDefaults:
+  record: yes
+  recordPath: /recordings/%path/%Y-%m-%d_%H-%M-%S-%f_%z
+  recordFormat: fmp4
+  recordPartDuration: 1s
+  recordMaxPartSize: 50M
+  recordSegmentDuration: 10m
+  recordDeleteAfter: 24h
+
+# HTTP auth callback. The address (and its secret) is set
+# at runtime by MTX_AUTHHTTPADDRESS.
+authMethod: http
+authHTTPExclude:
+  - action: api
+  - action: metrics
+  - action: pprof
+
+paths:
+  all_others:

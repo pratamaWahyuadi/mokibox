@@ -4,6 +4,7 @@ sql:
     schema:
       - "../migrations/001_init.sql"
       - "../migrations/008_user_avatar_upload.sql"
+      - "../migrations/017_live_streams.sql"
       - "../migrations/016_username_change.sql"
     # Queries live in per-table files under sqlc/queries/.
     # sqlc picks up every *.sql file in the directory in

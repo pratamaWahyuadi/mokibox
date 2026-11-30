@@ -3,7 +3,8 @@
 // API via aws-sdk-go-v2 directly.
 //
 // Usage:
-//   go run ./scripts/smoketest/r2_list -prefix uploads/smoke/
+//
+//	go run ./scripts/smoketest/r2_list -prefix uploads/smoke/
 package main
 
 import (

@@ -4,7 +4,8 @@
 // PUTs the local file.
 //
 // Usage:
-//   go run ./scripts/smoketest/phase5_upload -file /tmp/test.mp4 -key uploads/x/y/source.mp4
+//
+//	go run ./scripts/smoketest/phase5_upload -file /tmp/test.mp4 -key uploads/x/y/source.mp4
 package main
 
 import (

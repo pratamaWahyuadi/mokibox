@@ -241,7 +241,26 @@ Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
 | POST | `/api/videos/:id/view` | Track view | JWT |
 | GET | `/api/notifications` | List notifikasi | JWT |
 | PUT | `/api/notifications/read-all` | Tandai semua notifikasi dibaca | JWT |
+| POST | `/api/live/streams` | Buat stream + publish token | JWT + `LIVE_ENABLED` |
+| GET | `/api/live/streams` | List stream + liveness MediaMTX | Publik + `LIVE_ENABLED` |
+| GET | `/api/live/streams/:id` | Detail stream + playback URL | Publik + `LIVE_ENABLED` |
+| POST | `/api/live/streams/:id/stop` | End + disconnect publisher; idempoten | JWT owner + `LIVE_ENABLED` |
+| POST | `/api/live/mediamtx/auth` | Callback internal MediaMTX | URL secret; diblok di nginx |
+| POST | `/api/dm/device` | Register/re-register DM device | JWT + feature flag |
+| POST | `/api/dm/device/one-time-keys` | Upload signed Olm one-time keys | JWT + feature flag |
+| GET | `/api/dm/users/:id/key-bundle` | Claim peer key bundle | JWT + feature flag |
+| POST | `/api/dm/messages` | Kirim Olm ciphertext | JWT + feature flag |
+| GET | `/api/dm/inbox` | Poll inbox ciphertext | JWT + feature flag |
+| POST | `/api/dm/inbox/:message_id/ack` | Acknowledge dan hapus ciphertext | JWT + feature flag |
 | POST | `/api/webhooks/zitadel` | Actions V2 target — notifikasi lifecycle user | HMAC signature (`ZITADEL-Signature`) |
+
+Response live memakai envelope standar. Create mengembalikan `stream`,
+`rtmp_url`, `publish_token`, dan `token_expires_at`; token di-append sebagai
+`?token=<publish_token>` pada RTMP URL. List mengembalikan `data.streams`.
+Kegagalan kick setelah row ended menghasilkan `503 LIVE_STOP_INCOMPLETE` dan
+aman untuk retry. Schema rinci tersedia di `/api/docs/swagger.json`.
+Marketplace memakai kontrak terpisah di `planning/15_marketplace_v1.md`; chat
+utama berjalan melalui Matrix/Tuwunel, bukan REST gateway.
 
 ---
 

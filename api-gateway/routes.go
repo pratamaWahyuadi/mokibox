@@ -14,7 +14,7 @@
 // follow endpoints. The current full route set is:
 //   - GET  /healthz                          (no auth)
 //   - POST /api/webhooks/zitadel             (no JWT auth;
-//       signature verified inside the handler)
+//     signature verified inside the handler)
 //   - GET  /api/users/me                     (auth)
 //   - PUT  /api/users/me                     (auth)
 //   - PUT  /api/users/me/username            (auth; 7d cooldown)
@@ -48,6 +48,20 @@
 //   - GET  /api/notifications                (auth)
 //   - PUT  /api/notifications/read-all       (auth)
 //   - DELETE /api/users/me                   (auth)
+//   - /api/marketplace/*                      (auth; MARKETPLACE_ENABLED)
+//   - POST /api/dm/device                    (auth + feature flag)
+//   - POST /api/dm/device/one-time-keys      (auth + feature flag)
+//   - GET  /api/dm/users/:id/key-bundle      (auth + feature flag)
+//   - POST /api/dm/messages                  (auth + feature flag)
+//   - GET  /api/dm/inbox                     (auth + feature flag)
+//   - POST /api/dm/inbox/:message_id/ack     (auth + feature flag)
+//   - POST /api/dm/blocks/:id                 (auth + feature flag)
+//   - DELETE /api/dm/blocks/:id               (auth + feature flag)
+//   - POST /api/live/streams                  (auth; LIVE_ENABLED)
+//   - POST /api/live/streams/:id/stop         (auth; LIVE_ENABLED)
+//   - GET  /api/live/streams                  (no auth; LIVE_ENABLED)
+//   - GET  /api/live/streams/:id              (no auth; LIVE_ENABLED)
+//   - POST /api/live/mediamtx/auth            (URL secret; internal only)
 //   - GET  /api/docs/swagger.json             (no auth; raw OpenAPI spec)
 //   - GET  /api/docs/                         (no auth; minimal Swagger UI index)
 //   - GET  /api/docs                          (no auth; same as above)
@@ -114,24 +128,29 @@ type RouterDeps struct {
 // shutdown.
 func NewRouter(d RouterDeps) *echo.Echo {
 	e := echo.New()
+	// nginx overwrites X-Real-IP with the immediate client address. Do not use
+	// the default X-Forwarded-For extractor: clients can supply that header and
+	// spoof their way around per-IP throttles. The gateway itself is not
+	// published directly, so X-Real-IP is trusted only at this trusted edge.
+	e.IPExtractor = echo.ExtractIPFromRealIPHeader()
 
 	// Central HTTPErrorHandler safety net for Echo
-// framework errors (404, 405, body-bind failure)
-// and any error that reaches Echo without going
-// through shared.RespondError. See error_handler.go
-// for the full contract. Phase 3-8 handlers continue
-// to use shared.RespondError; this only catches what
-// slips past that path.
+	// framework errors (404, 405, body-bind failure)
+	// and any error that reaches Echo without going
+	// through shared.RespondError. See error_handler.go
+	// for the full contract. Phase 3-8 handlers continue
+	// to use shared.RespondError; this only catches what
+	// slips past that path.
 	e.HTTPErrorHandler = HTTPErrorHandler
 
 	// Request body validator. Per LLD section 12
-// (Fase 9), wire go-playground/validator/v10 as the
-// Echo validator. Handlers that take a JSON body
-// call c.Validate(&req) after c.Bind(&req); failures
-// are translated by RequestValidator into the
-// canonical shared.APIError{CodeValidationError,
-// Details:[]FieldError} envelope. See
-// request_validator.go for the translation rules.
+	// (Fase 9), wire go-playground/validator/v10 as the
+	// Echo validator. Handlers that take a JSON body
+	// call c.Validate(&req) after c.Bind(&req); failures
+	// are translated by RequestValidator into the
+	// canonical shared.APIError{CodeValidationError,
+	// Details:[]FieldError} envelope. See
+	// request_validator.go for the translation rules.
 	e.Validator = NewRequestValidator()
 
 	// Health probe (no auth, no auth middleware). Kept
@@ -176,13 +195,11 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	if err != nil {
 		panic(fmt.Sprintf("api-gateway: NewRateLimitAuth: %v", err))
 	}
-	api := e.Group("/api",
-		middleware.Authenticate(middleware.AuthenticateConfig{
-			Verifier: d.AuthVerifier,
-			Queries:  d.Queries,
-		}),
-		authRateLimit,
-	)
+	authenticate := middleware.Authenticate(middleware.AuthenticateConfig{
+		Verifier: d.AuthVerifier,
+		Queries:  d.Queries,
+	})
+	api := e.Group("/api", authenticate, authRateLimit)
 
 	// Fitur A (K1): auth-OPTIONAL middleware for the two
 	// public read endpoints. Absent header -> anonymous;
@@ -390,12 +407,55 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	}
 	api.DELETE("/users/me", ah.DeleteMe)
 
+	// Live streaming (MediaMTX). Publishing is authenticated;
+	// listing and watching are public so a shared link works
+	// without a login. The MediaMTX auth callback is mounted
+	// on the root Echo and protected by a URL secret; nginx
+	// blocks it from the outside (see deploy/nginx/*.conf).
+	liveEnabled := d.Cfg != nil && d.Cfg.LiveEnabled
+	if liveEnabled {
+		lh, err := handlers.NewLiveHandler(d.Queries, d.Cfg)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewLiveHandler: %v", err))
+		}
+		// Account lifecycle paths use the same MediaMTX client so disabled or
+		// deleted hosts cannot leave an orphaned publisher behind.
+		wh.Live = lh
+		ah.Live = lh
+		liveWriteLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(0.1), // 6 per minute
+			Burst:         5,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for live writes: %v", err))
+		}
+		liveReadLimit, err := middleware.NewRateLimitWebhook(middleware.RateLimitConfig{
+			Rate: rate.Limit(2), Burst: 30, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitWebhook for live reads: %v", err))
+		}
+		api.POST("/live/streams", lh.CreateStream, liveWriteLimit)
+		api.POST("/live/streams/:id/stop", lh.EndStream, liveWriteLimit)
+		e.GET("/api/live/streams", lh.ListStreams, liveReadLimit)
+		e.GET("/api/live/streams/:id", lh.GetStream, liveReadLimit)
+		e.POST("/api/live/mediamtx/auth", lh.MediaMTXAuth)
+	}
+
 	// Public API-contract docs: the raw OpenAPI spec and a
 	// minimal Swagger UI index, mounted outside the auth
 	// group so the contract is readable anonymously.
 	// Spec lives in api-gateway/docs/swagger.json (go:embed
 	// into docs.go), covering every route above.
-	registerDocsRoutes(e)
+	registerDocsRoutes(e, d.Cfg)
+
+	notFound := func(c echo.Context) error { return echo.ErrNotFound }
+	e.RouteNotFound("/api/*", notFound)
+	if liveEnabled {
+		e.RouteNotFound("/api/live/*", notFound)
+	}
 
 	return e
 }

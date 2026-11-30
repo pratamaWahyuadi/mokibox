@@ -48,12 +48,12 @@ import (
 // Unset function fields fail the test loudly (nil-fn default
 // returns a distinct error) instead of silently succeeding.
 type stubSocialStore struct {
-	getVideoByID       func(ctx context.Context, id uuid.UUID) (db.Video, error)
-	getUserByID        func(ctx context.Context, id uuid.UUID) (db.User, error)
-	isFollowing        func(ctx context.Context, arg db.IsFollowingParams) (bool, error)
-	getCommentByID     func(ctx context.Context, id uuid.UUID) (db.GetCommentByIDRow, error)
+	getVideoByID        func(ctx context.Context, id uuid.UUID) (db.Video, error)
+	getUserByID         func(ctx context.Context, id uuid.UUID) (db.User, error)
+	isFollowing         func(ctx context.Context, arg db.IsFollowingParams) (bool, error)
+	getCommentByID      func(ctx context.Context, id uuid.UUID) (db.GetCommentByIDRow, error)
 	listCommentsByVideo func(ctx context.Context, arg db.ListCommentsByVideoParams) ([]db.ListCommentsByVideoRow, error)
-	incrementViews     func(ctx context.Context, id uuid.UUID) error
+	incrementViews      func(ctx context.Context, id uuid.UUID) error
 }
 
 func (s *stubSocialStore) GetVideoByID(ctx context.Context, id uuid.UUID) (db.Video, error) {
@@ -101,16 +101,16 @@ func (s *stubSocialStore) IncrementViews(ctx context.Context, id uuid.UUID) erro
 // stubSocialTx records every tx-body call and can script
 // failures per method.
 type stubSocialTx struct {
-	insertLike          func(ctx context.Context, arg db.InsertLikeParams) (db.Like, error)
-	deleteLike          func(ctx context.Context, arg db.DeleteLikeParams) (db.Like, error)
-	incrementLikesCount func(ctx context.Context, id uuid.UUID) error
-	decrementLikesCount func(ctx context.Context, id uuid.UUID) error
-	incrementCommentsCount func(ctx context.Context, id uuid.UUID) error
-	insertComment       func(ctx context.Context, arg db.InsertCommentParams) (db.Comment, error)
-	deleteCommentByID   func(ctx context.Context, id uuid.UUID) error
-	countCommentSubtree func(ctx context.Context, id uuid.UUID) (int32, error)
+	insertLike               func(ctx context.Context, arg db.InsertLikeParams) (db.Like, error)
+	deleteLike               func(ctx context.Context, arg db.DeleteLikeParams) (db.Like, error)
+	incrementLikesCount      func(ctx context.Context, id uuid.UUID) error
+	decrementLikesCount      func(ctx context.Context, id uuid.UUID) error
+	incrementCommentsCount   func(ctx context.Context, id uuid.UUID) error
+	insertComment            func(ctx context.Context, arg db.InsertCommentParams) (db.Comment, error)
+	deleteCommentByID        func(ctx context.Context, id uuid.UUID) error
+	countCommentSubtree      func(ctx context.Context, id uuid.UUID) (int32, error)
 	decrementCommentsCountBy func(ctx context.Context, arg db.DecrementCommentsCountByParams) error
-	insertNotification func(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error)
+	insertNotification       func(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error)
 
 	// records for assertions
 	notifications []db.InsertNotificationParams
@@ -252,19 +252,19 @@ func (tv testValidator) Validate(i interface{}) error {
 // ---------------------------------------------------------------------------
 
 var (
-	testOwnerID  = uuid.MustParse("11111111-1111-1111-1111-111111111111")
-	testViewerID = uuid.MustParse("22222222-2222-2222-2222-222222222222")
-	testVideoID  = uuid.MustParse("33333333-3333-3333-3333-333333333333")
+	testOwnerID   = uuid.MustParse("11111111-1111-1111-1111-111111111111")
+	testViewerID  = uuid.MustParse("22222222-2222-2222-2222-222222222222")
+	testVideoID   = uuid.MustParse("33333333-3333-3333-3333-333333333333")
 	testCommentID = uuid.MustParse("44444444-4444-4444-4444-444444444444")
 )
 
 func readyVideo() db.Video {
 	return db.Video{
-		ID:          testVideoID,
-		UserID:      testOwnerID,
-		Status:      "READY",
-		LikesCount:  5,
-		ViewsCount:  10,
+		ID:            testVideoID,
+		UserID:        testOwnerID,
+		Status:        "READY",
+		LikesCount:    5,
+		ViewsCount:    10,
 		CommentsCount: 2,
 	}
 }
@@ -372,7 +372,7 @@ func TestLikeVideo_HappyPathIncrementsAndNotifiesOwner(t *testing.T) {
 			return db.Like{UserID: arg.UserID, VideoID: arg.VideoID}, nil
 		},
 		incrementLikesCount: func(ctx context.Context, id uuid.UUID) error { return nil },
-		insertNotification:  func(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error) {
+		insertNotification: func(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error) {
 			return db.Notification{}, nil
 		},
 	}
@@ -582,8 +582,8 @@ func TestUnlikeVideo_IdempotentNoRowDoesNotDecrement(t *testing.T) {
 
 func TestTrackView_HappyPathIncrements(t *testing.T) {
 	store := &stubSocialStore{
-		getVideoByID: func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
-		getUserByID:  func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		getVideoByID:   func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:    func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
 		incrementViews: func(ctx context.Context, id uuid.UUID) error { return nil },
 	}
 	runner := &stubTxRunner{tx: &stubSocialTx{}} // TrackView takes no tx

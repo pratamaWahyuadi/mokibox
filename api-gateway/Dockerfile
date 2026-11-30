@@ -9,7 +9,7 @@
 # pitfall section in mokibox-go-shared SKILL.md
 # "Docker build context untuk multi-package Go module".
 #
-# Stage 1 (builder): golang:1.25.5-alpine to compile
+# Stage 1 (builder): golang:1.26.11-alpine to compile
 # a static binary. CGO_ENABLED=0 so the result has no
 # libc dependency, allowing the distroless runtime image
 # below to run it without a shell or package manager.
@@ -34,7 +34,7 @@
 # =====================================================
 
 # ---- Stage 1: builder ----
-FROM golang:1.25.5-alpine AS builder
+FROM golang:1.26.11-alpine AS builder
 
 WORKDIR /src
 

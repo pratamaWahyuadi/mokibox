@@ -59,6 +59,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pratamaWahyuadi/mokibox/api-gateway/handlers"
 	"github.com/pratamaWahyuadi/mokibox/api-gateway/middleware"
 	"github.com/pratamaWahyuadi/mokibox/shared"
 	"github.com/pratamaWahyuadi/mokibox/shared/db"
@@ -233,11 +234,23 @@ func main() {
 	}
 
 	e := NewRouter(deps)
+	if cfg.LiveEnabled {
+		lh, err := handlers.NewLiveHandler(queries, cfg)
+		if err != nil {
+			slog.Error("api-gateway: build live janitor handler", "err", err)
+			os.Exit(1)
+		}
+		go runLiveJanitor(ctx, lh, time.Minute)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           e,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       35 * time.Second,
+		WriteTimeout:      65 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		MaxHeaderBytes:    32 << 10,
 	}
 
 	// Run the server in a goroutine so we can wait
@@ -278,6 +291,8 @@ func main() {
 	// but we emit one log line per client here so an
 	// operator watching the shutdown sequence can see
 	// the order and which step took how long.
+	// Stop janitors before closing the pools they use.
+	cancel()
 	slog.Info("api-gateway: closing db pool")
 	if err := sqlDB.Close(); err != nil {
 		slog.Error("api-gateway: close db pool", "err", err)
@@ -329,9 +344,9 @@ func buildVerifierWithRetry(ctx context.Context, issuer, apiClientID string) (mi
 	var lastErr error
 	for attempt, delay := range verifierRetryDelays {
 		// Sleep BEFORE each attempt so the schedule
-// applies even when ctx has been cancelled. We
-// check ctx cancellation explicitly after the
-// sleep so the loop bails out cleanly.
+		// applies even when ctx has been cancelled. We
+		// check ctx cancellation explicitly after the
+		// sleep so the loop bails out cleanly.
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("retry cancelled before attempt %d: %w", attempt+1, ctx.Err())
@@ -339,10 +354,10 @@ func buildVerifierWithRetry(ctx context.Context, issuer, apiClientID string) (mi
 		}
 
 		// Per-attempt deadline: cap each attempt
-// at the remaining budget so we never overshoot
-// verifierRetryBudget. A 5s minimum gives even
-// the last attempt a chance to complete the OIDC
-// discovery round-trip.
+		// at the remaining budget so we never overshoot
+		// verifierRetryBudget. A 5s minimum gives even
+		// the last attempt a chance to complete the OIDC
+		// discovery round-trip.
 		remaining := time.Until(deadline)
 		if remaining < 5*time.Second {
 			return nil, fmt.Errorf("verifier retry budget exhausted (elapsed %s, attempts %d): %w",
