@@ -122,6 +122,13 @@ services:
       MEDIA_TOKEN_SECRET:  ${MEDIA_TOKEN_SECRET}
       MEDIA_TOKEN_TTL:     ${MEDIA_TOKEN_TTL}
       PRESIGN_UPLOAD_EXPIRY: ${PRESIGN_UPLOAD_EXPIRY}
+      # Fitur A (PR #92): limiter /api/search & /api/feed/home.
+      # Kosong -> default di kode (60/120/min; CIDR dev).
+      # Prod WAJIB set TRUSTED_PROXY_CIDRS (gateway gw bridge
+      # 192.168.144.1), kalau tidak semua anonim satu bucket.
+      SEARCH_RATE_LIMIT_PER_MIN: ${SEARCH_RATE_LIMIT_PER_MIN:-}
+      FEED_RATE_LIMIT_PER_MIN:   ${FEED_RATE_LIMIT_PER_MIN:-}
+      TRUSTED_PROXY_CIDRS:       ${TRUSTED_PROXY_CIDRS:-}
     depends_on:
       postgres:
         condition: service_healthy
