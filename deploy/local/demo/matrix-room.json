@@ -1,5 +1,5 @@
 {
-  "room_id": "!XhgiHTndSYhozmKUAW:chat.mokibox.my.id",
-  "login_url": "https://chat.mokibox.my.id/_matrix/client/v3/login/sso/redirect?redirectUrl=https%3A%2F%2Fchat.mokibox.my.id%2Fsso-boot.html%23%2Froom%2F%21XhgiHTndSYhozmKUAW%3Achat.mokibox.my.id",
-  "room_url": "https://chat.mokibox.my.id/#/room/!XhgiHTndSYhozmKUAW:chat.mokibox.my.id"
+  "room_id": "!fXuamqs9dYPN66Kv1g:chat.mokibox.my.id",
+  "login_url": "https://chat.mokibox.my.id/_matrix/client/v3/login/sso/redirect?redirectUrl=https%3A%2F%2Fchat.mokibox.my.id%2Fsso-boot.html%23%2Froom%2F%21fXuamqs9dYPN66Kv1g%3Achat.mokibox.my.id",
+  "room_url": "https://chat.mokibox.my.id/#/room/!fXuamqs9dYPN66Kv1g:chat.mokibox.my.id"
 }

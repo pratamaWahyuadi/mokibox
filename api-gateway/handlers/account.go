@@ -54,7 +54,7 @@ import (
 	"github.com/pratamaWahyuadi/mokibox/shared/db"
 )
 
-// accountTxStore is the delete-cascade tx body: the 12
+// accountTxStore is the delete-cascade tx body: the 10
 // qtx calls DeleteUserData performs, bound to the
 // transaction. Satisfied by *db.Queries via WithTx.
 type accountTxStore interface {
@@ -199,6 +199,7 @@ func DeleteUserData(ctx context.Context, q *db.Queries, dbHandle *sql.DB, queue 
 //     comment rows -> delete notifications where the
 //     user is recipient or actor -> delete E2EE DM inbox
 //     + device/key/idempotency rows -> Marketplace records -> TombstoneUser.
+//     user is recipient or actor -> TombstoneUser.
 //  2. Commit (runner).
 //  3. AFTER commit: enqueue cleanup:objects with the
 //     raw + thumbnail keys (hls_prefix is left to the
@@ -380,6 +381,7 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		}
 
 		// Step 10: tombstone. Username placeholder is
+		// Step 8: tombstone. Username placeholder is
 		// deterministic so the UNIQUE constraint on
 		// username keeps holding.
 		if _, err := qtx.TombstoneUser(ctx, userID); err != nil {

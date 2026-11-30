@@ -32,7 +32,7 @@
 
 4. **Avatar privat di R2:** `avatar_url` response adalah presigned GET URL untuk `avatar_key`; avatar tetap dapat dilihat siapa pun yang memiliki URL, termasuk dari akun privat.
 
-5. **Username dianggap immutable** melalui API. `PUT /api/users/me` mengubah `display_name`, `bio`, `avatar_url` eksternal (kompatibilitas), dan `is_private`; bila `avatar_url` diberikan, avatar R2 aktif dan intent upload tertunda dibersihkan.
+5. **Username** kini **bisa diubah oleh pemiliknya** melalui endpoint baru `PUT /api/users/me/username` (maksimal sekali per 7 hari, lihat bagian "Username change"). `PUT /api/users/me` TETAP tidak menerima `username` — field itu immutable lewat endpoint profil (kompatibilitas lama dipertahankan). `PUT /api/users/me` mengubah `display_name`, `bio`, `avatar_url` eksternal (kompatibilitas), dan `is_private`; bila `avatar_url` diberikan, avatar R2 aktif dan intent upload tertunda dibersihkan.
 
 6. **Visibility**:
    - User non-aktif (`is_active = false`) tidak bisa diakses publik.
@@ -161,6 +161,46 @@ Contoh per status:
 ```json
 {
   "error": {
+    "code": "USERNAME_TAKEN",
+    "message": "Username already taken",
+    "status": 409
+  }
+}
+```
+
+```json
+{
+  "error": {
+    "code": "USERNAME_CHANGE_COOLDOWN",
+    "message": "Username can only be changed once every 7 days",
+    "details": [
+      {
+        "field": "next_change_at",
+        "message": "2026-12-02T07:53:09Z"
+      }
+    ]
+  }
+}
+```
+
+Respons `USERNAME_CHANGE_COOLDOWN` (429) juga memuat header **`Retry-After`** (detik, dihitung dari waktu database).
+
+### Username change — `PUT /api/users/me/username`
+
+Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
+
+- **Aturan validasi** (400 `VALIDATION_ERROR`): 3–30 karakter; hanya `a-z`, `0-9`, `.`, `_`; tidak diawali/diakhiri titik; tanpa titik berurutan; bukan reserved word (`admin, support, mokibox, api, me, system, root, official, help, security`); awalan `deleted_` dilarang (namespace tombstone). Input dinormalisasi ke lowercase sebelum divalidasi/disimpan.
+- **Ganti ke username sendiri yang sama** → 400 `VALIDATION_ERROR` tanpa mengonsumsi cooldown.
+- **Cooldown 7 hari** ditegakkan oleh SATU statement `UPDATE` bersyarat yang memakai `now()` database (atomik, tahan race). Cooldown hanya terkonsumsi saat perubahan berhasil. `username_changed_at` NULL = belum pernah ganti → perubahan pertama langsung boleh.
+- **Keunikan case-insensitive** via unique index `uq_users_username_lower (lower(username))`; pelanggaran → 409 `USERNAME_TAKEN`.
+- **Username lama langsung bebas diambil orang lain** (tanpa tabel riwayat) — risiko impersonasi diterima (keputusan produk; opsi tabel riwayat = follow-up).
+- **Snapshot username pada payload notifikasi lama TIDAK di-rewrite** — notifikasi historis tetap menampilkan username saat kejadian (konsisten dengan pola snapshot existing).
+- **Visibility field (K11):** `username_changed_at` HANYA muncul di `GET /api/users/me`, `PUT /api/users/me`, dan `PUT /api/users/me/username` (schema `SelfUserProfile`). Profil publik `GET /api/users/{id}` (`UserProfile`) TIDAK memuat field ini.
+- Migrasi `016_username_change.sql` wajib diterapkan SEBELUM gateway baru naik.
+
+```json
+{
+  "error": {
     "code": "INTERNAL_ERROR",
     "message": "Internal server error"
   }
@@ -168,162 +208,6 @@ Contoh per status:
 ```
 
 ---
-
-## Direct Messages — E2EE v1
-
-Semua endpoint berada di `/api/dm`, memerlukan JWT Zitadel dan hanya
-diregistrasikan saat `DM_E2EE_ENABLED=true`. API tidak pernah menerima
-plaintext atau private key. Semua binary key/ciphertext dikirim sebagai
-base64. User/device authorization tidak bergantung pada UUID rahasia.
-Rate limit dibagi dua bucket per user: kontrol (device, key upload, bundle)
-20 burst 1/3 detik, dan pengiriman (send/poll/ack) 120 burst 10/detik.
-Keduanya memakai group auth tersendiri, sehingga send/poll/ack tidak kena
-limiter auth generik 60/menit.
-
-### `POST /api/dm/device`
-
-Register atau re-register caller's DM device.
-
-```json
-{
-  "device_id": "uuid",
-  "identity_curve25519": "base64-public-key",
-  "identity_ed25519": "base64-public-key"
-}
-```
-
-Response `200`:
-
-```json
-{
-  "data": {
-    "device_id": "uuid",
-    "replaced_device": false
-  }
-}
-```
-
-Registration dengan device ID dan public keys yang sama bersifat idempotent.
-Mengganti device ID atau identity key membatalkan device lama, one-time keys,
-dan inbox-nya; kontak akan melihat fingerprint baru dan wajib memverifikasinya
-lagi.
-
-### `POST /api/dm/device/one-time-keys`
-
-Upload batch maksimum 100 signed Olm one-time keys. Device harus device aktif
-milik caller. Field `fallback_key` opsional dan formatnya sama seperti satu
-one-time key; server menyimpan satu fallback key per device untuk dipakai saat
-one-time key habis.
-
-```json
-{
-  "device_id": "uuid",
-  "keys": [
-    {
-      "key_id": "key-id",
-      "public_key": "base64-public-key",
-      "signature": "base64-ed25519-signature"
-    }
-  ],
-  "fallback_key": {
-    "key_id": "fallback-key-id",
-    "public_key": "base64-public-key",
-    "signature": "base64-ed25519-signature"
-  }
-}
-```
-
-Response `200`: `{ "data": { "accepted": 1 } }` (`accepted` hanya menghitung
-one-time key). Server menyimpan signatures secara opaque; peer client wajib
-memverifikasinya dengan identity key.
-
-### `GET /api/dm/users/:id/key-bundle?device_id=uuid&include_one_time_key=true`
-
-Caller harus memiliki device aktif. Target harus aktif dan mutual-follow.
-Response `200` berisi target `user_id`, `device_id`, kedua identity public
-keys, dan default-nya satu one-time key yang diklaim secara atomik. Jika tidak
-ada one-time key, server mengembalikan `fallback_key` yang tersimpan (tidak
-dikonsumsi per sesi). Dengan `include_one_time_key=false`, response hanya berisi
-identity keys dan `one_time_key: null`; client memakai opsi ini untuk
-fingerprint checking agar tidak membakar key. Jika key diminta tetapi neither
-one-time nor fallback key tersedia, response `409 DM_KEY_UNAVAILABLE`. Target
-yang tidak ditemukan atau tidak memenuhi mutual-follow sama-sama
-`404 NOT_FOUND`.
-
-### `POST /api/dm/messages`
-
-Mengirim satu Olm envelope opaque ke target device yang termasuk dalam key bundle yang sudah
-diambil. Caller harus memiliki device aktif dan kedua akun harus mutual-follow.
-Jika target sudah mengganti device, pengiriman gagal dengan
-`409 DM_DEVICE_STALE`; client harus mengambil bundle dan memverifikasi ulang.
-
-```json
-{
-  "device_id": "uuid",
-  "recipient_user_id": "uuid",
-  "recipient_device_id": "uuid",
-  "client_message_id": "uuid",
-  "protocol": "olm",
-  "protocol_version": 1,
-  "message_type": 0,
-  "ciphertext": "base64"
-}
-```
-
-`message_type` mengikuti binding Olm; server tidak menafsirkan ciphertext.
-Digest idempotensi memakai encoding canonical dari seluruh request body.
-Retry dengan ID dan digest sama mengembalikan ID/sequence pesan awal; ID sama
-dengan digest berbeda mengembalikan `409 DM_IDEMPOTENCY_CONFLICT`. Maksimum
-1,000 pesan pending per recipient device; jika penuh `409 DM_INBOX_FULL`.
-Response pertama `201` berisi `message_id`, `sequence`, dan `expires_at`.
-Retry yang cocok mengembalikan body yang sama dengan status `200`.
-
-### `GET /api/dm/inbox?device_id=uuid&after=0&limit=100`
-
-`after` wajib berupa integer non-negatif; `limit` default 100, maksimum 100.
-Hanya pesan pending untuk device aktif caller dengan `sequence > after` yang
-dikembalikan, urut sequence menaik. Response berisi IDs/routing metadata,
-Olm envelope, ciphertext, dan timestamps. Poll tidak memperpanjang TTL dan
-tidak acknowledge pesan. Client memajukan cursor setelah ack sukses. Pesan
-dengan envelope/ciphertext rusak, decrypt gagal, session hilang, atau
-fingerprint berubah dikarantina lokal (tidak di-ack, tidak menghentikan
-sequence berikutnya); cursor tetap maju melewati pesan tersebut.
-
-### `POST /api/dm/inbox/:message_id/ack`
-
-```json
-{ "device_id": "uuid" }
-```
-
-Acknowledge hanya pesan yang dialamatkan ke device aktif caller. Pengulangan
-ack berhasil dengan `204`; ciphertext dihapus dari penyimpanan inbox.
-
-### Error contract
-
-| HTTP | Code | Kondisi |
-|---|---|---|
-| 400 | `VALIDATION_ERROR` | Body/cursor/encoding tidak valid |
-| 401 | `UNAUTHORIZED` | JWT hilang, invalid, atau user nonaktif |
-| 404 | `NOT_FOUND` | Target tak ada atau mutual-follow tidak terpenuhi |
-| 409 | `DM_DEVICE_STALE` | Device ID tidak aktif untuk caller atau dimiliki user lain |
-| 409 | `DM_KEY_UNAVAILABLE` | Tidak ada one-time atau fallback key untuk target |
-| 409 | `DM_IDEMPOTENCY_CONFLICT` | ID client dipakai ulang dengan body berbeda |
-| 409 | `DM_INBOX_FULL` | Recipient memiliki 1,000 pesan pending |
-| 429 | `RATE_LIMITED` | Per-user DM control (20 burst) atau delivery (120 burst) limiter menolak request |
-| 500 | `INTERNAL_ERROR` | Kegagalan DB/internal; detail hanya di log |
-
-Pengiriman diperiksa mutual-follow pada saat send. Jika follow relation berubah
-setelah enqueue, pesan yang sudah berada di inbox tetap dapat diambil sampai
-ack/expiry. Ini konsekuensi kontrak v1.
-
-`GET /api/dm/users/:id/key-bundle` dengan `include_one_time_key=true` mengonsumsi
-satu one-time key target. Klien harus memakai `include_one_time_key=false`
-saat hanya ingin memeriksa fingerprint; rate limit membatasi, tetapi tidak
-menghilangkan, kemungkinan pengurasan key oleh mutual follower.
-
-FK `fk_dm_inbox_sender_user` memakai `ON DELETE RESTRICT`. Deploy saat ini
-hanya tombstone user, sehingga aman. Alur hard-delete di masa depan harus
-menghapus baris inbox DM terlebih dahulu.
 
 ## 1. Daftar Endpoint
 
@@ -340,7 +224,8 @@ menghapus baris inbox DM terlebih dahulu.
 | DELETE | `/api/users/:id/follow` | Unfollow user | JWT |
 | GET | `/api/users/:id/followers` | List followers | JWT |
 | GET | `/api/users/:id/following` | List following | JWT |
-| GET | `/api/feed/home` | Home feed | JWT |
+| GET | `/api/feed/home` | Home feed | JWT opsional (anonim = timeline publik) |
+| GET | `/api/search` | Search users + videos | JWT opsional (anonim = hasil publik) |
 | POST | `/api/videos/upload-intent` | Minta presigned URL upload | JWT |
 | POST | `/api/videos/confirm` | Konfirmasi upload selesai | JWT |
 | GET | `/api/videos/:id` | Detail video + signed media URL | JWT |
@@ -995,11 +880,13 @@ Error: `401`, `404` (bukan owner / tidak ditemukan — anti-enumerasi, bukan 403
 
 ### `GET /api/feed/home`
 
-Menampilkan video `READY` dari:
-- user yang di-follow oleh requester
-- user publik
+**Auth: OPSIONAL (Fitur A, 2026-11-26).** Endpoint berada di LUAR grup auth `/api` dan memakai `middleware.AuthenticateOptional`:
 
-Tidak termasuk video milik requester sendiri.
+- **Tanpa header `Authorization`** → anonim: public timeline berisi video `READY` dari akun aktif **non-privat** saja. Semua `liked_by_me=false`, `is_owner=false`. Akun privat TIDAK pernah muncul untuk anonim.
+- **Token valid** → feed personal (perilaku lama TIDAK berubah): video `READY` dari user yang di-follow requester + user publik; video milik requester sendiri di-exclude.
+- **Header ADA tapi token tidak valid/kedaluwarsa** → `401` fail-closed (tidak pernah turun ke anonim).
+
+Respons memakai header `Vary: Authorization` (ditambahkan, bukan menimpa `Vary: Origin` dari nginx). Endpoint memakai limiter gabungan per-user/per-IP (lihat SEC-09): `FEED_RATE_LIMIT_PER_MIN` (default 120/menit, burst anonim 40).
 
 Query Parameters:
 
@@ -1608,7 +1495,7 @@ Error: `500` (gateway internal).
 
 ### `GET /api/search`
 
-Search users + videos. Query Parameters:
+**Auth: OPSIONAL (Fitur A, 2026-11-26).** Endpoint berada di LUAR grup auth `/api` dan memakai `middleware.AuthenticateOptional` (semantik sama dengan `/api/feed/home`: tanpa header = anonim, token valid = personal, token rusak = `401` fail-closed). Query Parameters:
 
 | Nama | Tipe | Keterangan |
 |---|---|---|
@@ -1619,13 +1506,15 @@ Search users + videos. Query Parameters:
 
 Rules:
 - Hanya akun aktif & video `READY` + `deleted_at IS NULL`.
-- Video privat hanya muncul untuk owner.
+- **Anonim**: hanya video dari akun publik; `liked_by_me=false`, `is_owner=false`; offset cursor dibatasi **maks 1000** (anti-scraping).
+- **Viewer login**: video privat hanya muncul untuk owner; akun privat yang di-follow ikut muncul; offset maks 100000 (perilaku lama).
+- Pencarian user: akun privat tetap muncul sebagai `UserSummary` (profil dasar publik, Q1) — video tetap dijaga aturan visibilitas.
 - Exact-match username (case-insensitive) diberi ranking lebih tinggi.
 - `%`/`_` di-escape (bukan wildcard).
 
-Auth: JWT (dalam grup `/api`).
+Limiter gabungan per-user/per-IP (SEC-09): `SEARCH_RATE_LIMIT_PER_MIN` (default 60/menit, burst anonim 15).
 
-Error: `400 VALIDATION_ERROR`, `401`, `500`.
+Error: `400 VALIDATION_ERROR`, `401`, `429 RATE_LIMITED`, `500`.
 
 ---
 

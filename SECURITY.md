@@ -91,6 +91,20 @@ so it drops the full docker-recommended list except those.
 | Wrong-size / invalid media → cleanup:objects enqueue | best-effort enqueue of the raw key | confirm + worker FAILED branches |
 | Confirm requires exact r2_key match | `GetVideoByIDForUpdate` + key rotation | `video.go` (r2_key rotation, phase-4) |
 
+## SEC-09 — Auth-optional read endpoints + combined per-user/per-IP limiter (Fitur A, 2026-11-26)
+
+`GET /api/search` dan `GET /api/feed/home` are mounted OUTSIDE the `/api` auth group with `middleware.AuthenticateOptional` (fail-closed: absent header = anonymous, present-but-invalid token = 401 — validation is the same `resolveUser` path, never weakened).
+
+| Control | Implementation | Evidence |
+|---|---|---|
+| Anonymous visibility kept in SQL | `SearchVideos`/`ListFeedVideos` NULL-aware `viewer_id` (`sqlc.narg`): private-account videos never returned when viewer is NULL; `liked_by_me=false` from EXISTS | `sqlc/queries/search.sql`, `sqlc/queries/videos.sql`; `phase13_anonymous_read` smoke |
+| Fail-closed on broken token | `AuthenticateOptional` (reuses `resolveUser`) | `auth_test.go` `TestAuthenticateOptional_InvalidTokenFailsClosed` |
+| Combined limiter (K5) | `middleware.NewRateLimitOptionalAuth`: key = user UUID when logged in (never counted per-IP), else client IP; env `SEARCH_RATE_LIMIT_PER_MIN` (default 60, anon burst 15), `FEED_RATE_LIMIT_PER_MIN` (default 120, anon burst 40); empty/invalid env → defaults, never crashes | `ratelimit_mixed.go` + `ratelimit_mixed_test.go` |
+| Trusted proxy / anti-spoof (K6) | `resolveClientIP`: trusted peer (`TRUSTED_PROXY_CIDRS`) → `X-Real-IP` preferred, `X-Forwarded-For` fallback; untrusted peer → direct peer IP, forwarding headers IGNORED. Dev default: `127.0.0.1/32,::1/128,172.16.0.0/12`. **Production value: `TRUSTED_PROXY_CIDRS=127.0.0.1/32,::1/128,192.168.144.1/32`** (aaPanel nginx → docker bridge gateway 192.168.144.1; subnet pinned in `docker-compose.ports.yml`, branch `chore/pin-docker-subnet`) | `ratelimit_mixed_test.go` spoof tests |
+| Anti-scraping | anonymous offset cursor ≤1000 (`maxAnonymousOffset`); `limit` still capped at 50; `q` ≤100 chars; `Vary: Authorization` added (not set) so nginx `Vary: Origin` survives | `search.go`/`feed.go` + tests |
+
+Cache note: responses contain presigned URLs — no `Cache-Control: public` is ever emitted on search/feed; cacheability variance is declared via `Vary: Authorization`.
+
 ## Secrets hygiene
 
 - `.env` is gitignored; only `.env.example` is tracked (no
@@ -126,6 +140,43 @@ so it drops the full docker-recommended list except those.
   ordering.
 - **No automated security scanning** (trivy/dependabot) in
   CI yet - candidate for a follow-up issue.
+
+## Username change (Fitur B — `PUT /api/users/me/username`)
+
+Endpoint baru bagi user terautentikasi untuk mengganti username miliknya
+sendiri. Catatan keamanan:
+
+- **Cooldown anti-abuse**: maksimal sekali per 7 hari, ditegakkan oleh
+  SATU statement `UPDATE` bersyarat (`UpdateUsername`, sqlc) yang memakai
+  `now()` database — atomik, tahan race (tidak ada jendela TOCTOU).
+  Cooldown hanya terkonsumsi bila perubahan berhasil; no-op (username
+  sama dengan milik sendiri) ditolak 400 sebelum menyentuh store.
+- **Reserved words + namespace tombstone**: `admin, support, mokibox,
+  api, me, system, root, official, help, security` ditolak; awalan
+  `deleted_` dilarang agar tidak bentrok dengan tombstone
+  `TombstoneUser` (`username = 'deleted_' || id`). Validasi programatik
+  `changeUsernameRules` di `handlers/user.go` (charset `a-z0-9._`,
+  3–30 karakter, tanpa titik awal/akhir/berurutan).
+- **Keunikan case-insensitive**: unique index `uq_users_username_lower
+  (lower(username))` (migrasi 016, atomik bersama ADD COLUMN via
+  BEGIN/COMMIT). Pelanggaran → 409 `USERNAME_TAKEN`.
+- **Risiko impersonasi (keputusan K7)**: username lama LANGSUNG bebas
+  diambil orang lain (tanpa tabel riwayat). Risiko diterima karena akun
+  asal tetap aktif dan profil publik menunjukkan riwayat; opsi tabel
+  riwayat penahanan N hari = follow-up terpisah.
+- **Enumerasi username**: 409 `USERNAME_TAKEN` mengkonfirmasi keberadaan
+  username — mitigasi: rate limiter per-user (`authRateLimit`, 60/min)
+  di grup auth, validasi ketat, dan cooldown 7 hari.
+- **GRANT (keputusan K12)**: TIDAK ada GRANT baru di migrasi 016.
+  `tiktok_api` sudah punya UPDATE table-level dari `001_init.sql`;
+  `tiktok_worker` tidak boleh membaca kolom username (pola column-level
+  `002_reconcile_users_grant.sql`). Verifikasi:
+  `SELECT has_column_privilege('tiktok_api','users','username_changed_at','UPDATE');`
+  → `t`.
+- **Privacy field (K11)**: `username_changed_at` hanya dikembalikan di
+  endpoint self (`GET/PUT /api/users/me`, `PUT /api/users/me/username`);
+  profil publik tidak memuatnya.
+- **Log**: hanya `user_id` — username tidak pernah ditulis ke log.
 
 ## Reporting a vulnerability
 

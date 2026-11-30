@@ -3,11 +3,7 @@
   "info": {
     "title": "MokiBox API",
     "description": "Backend video-sharing MVP (TikTok-clone), served by api-gateway. All endpoints below are proxied by Nginx (port 80/443) under /api/. Responses use the shared envelope: {\"data\": <resource>} for single resources, {\"data\": [...], \"pagination\": {\"next_cursor\": ...|null}} for lists, and {\"error\": {\"code\", \"message\", \"details?\"}} for errors. Errors collapse unauthorized reads to 404 (anti-enumeration); see shared/errors.go for the stable code list.",
-    "version": "1.0.0",
-    "license": {
-      "name": "Proprietary — MokiBox",
-      "url": "https://mokibox.my.id"
-    }
+    "version": "1.0.0"
   },
   "servers": [
     {
@@ -70,11 +66,9 @@
       "zitadelOAuth": [
         "openid",
         "profile",
-        "email"
+        "email",
+        "urn:zitadel:iam:org:project:id:392147270604222467:aud"
       ]
-    },
-    {
-      "bearerAuth": []
     }
   ],
   "paths": {
@@ -292,6 +286,89 @@
             "$ref": "#/components/responses/Internal"
           }
         }
+      }
+    },
+    "/api/users/me/username": {
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "updateMyUsername",
+        "summary": "Change the authenticated user's own username (max once per 7 days).",
+        "description": "Validates 3-30 chars of lowercase a-z/0-9/dot/underscore, no leading/trailing/consecutive dots, not a reserved word, no deleted_ prefix. Case-insensitive unique. Cooldown enforced atomically against database time; a change consumes the cooldown only on success. Old username becomes freely claimable (no history table). Notification payloads keep historical username snapshots (no rewrite).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeUsernameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated self profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad charset, reserved word, deleted_ prefix, same as current username)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "User not found or inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "USERNAME_TAKEN: username already used (case-insensitive)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "USERNAME_CHANGE_COOLDOWN: changed within the last 7 days; Retry-After header (seconds) and next_change_at detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "zitadelOAuth": []
+          }
+        ]
       }
     },
     "/api/users/{id}": {
@@ -3491,16 +3568,6 @@
           "format": "uuid"
         }
       },
-      "LiveStreamId": {
-        "name": "id",
-        "in": "path",
-        "required": true,
-        "description": "Live stream UUID.",
-        "schema": {
-          "type": "string",
-          "format": "uuid"
-        }
-      },
       "CommentId": {
         "name": "id",
         "in": "path",
@@ -3596,6 +3663,16 @@
         "description": "Actions V2 signature header: format `t=<unix-seconds>,v1=<hex-hmac>` over the raw request body (HMAC-SHA256 with the ZITADEL_TARGET_SIGNING_KEY). Also accepts dual-header form.",
         "schema": {
           "type": "string"
+        }
+      },
+      "LiveStreamId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Live stream UUID.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -3710,6 +3787,42 @@
           "is_active",
           "created_at"
         ]
+      },
+      "SelfUserProfile": {
+        "description": "Self user profile — returned by GET /api/users/me, PUT /api/users/me and PUT /api/users/me/username. Adds the self-only username_changed_at field on top of UserProfile (K11).",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "username_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true,
+                "description": "Timestamp of the user's last username change (RFC3339). null = never changed; the first change is always allowed. Next change allowed at username_changed_at + 7 days."
+              }
+            }
+          }
+        ]
+      },
+      "ChangeUsernameRequest": {
+        "type": "object",
+        "description": "Body of PUT /api/users/me/username. 3-30 chars; lowercase a-z, 0-9, dot, underscore; no leading/trailing/consecutive dots; reserved words and the deleted_ prefix are rejected.",
+        "required": [
+          "username"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 30,
+            "description": "New username; normalized to lowercase before validation/storage."
+          }
+        }
       },
       "UserProfileWithStats": {
         "type": "object",

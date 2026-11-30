@@ -19,7 +19,7 @@ require (
 	github.com/zitadel/zitadel-go/v3 v3.29.3
 	golang.org/x/image v0.45.0
 	golang.org/x/time v0.15.0
-	maunium.net/go/mautrix v0.30.0
+	maunium.net/go/mautrix v0.33.0
 )
 
 require (
@@ -67,7 +67,7 @@ require (
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/zitadel/oidc/v3 v3.49.2 // indirect
 	github.com/zitadel/schema v1.3.2 // indirect
-	go.mau.fi/util v0.10.0 // indirect
+	go.mau.fi/util v0.11.1 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect

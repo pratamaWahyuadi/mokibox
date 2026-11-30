@@ -242,6 +242,10 @@ func (e errRateLimit) Error() string { return string(e) }
 //   - On throttle: respond with the canonical
 //     {error:{code:RATE_LIMITED,message:...}} envelope
 //     and HTTP 429 (mapping in shared.ClassifyError).
+//
+// rateLimitKeyFunc derives the bucket key for a request.
+// A non-nil error is returned to the client via
+// shared.RespondError and the request is not counted.
 type rateLimitKeyFunc func(echo.Context) (string, error)
 
 func NewRateLimitAuth(cfg RateLimitConfig) (echo.MiddlewareFunc, error) {
@@ -254,6 +258,10 @@ func NewRateLimitAuth(cfg RateLimitConfig) (echo.MiddlewareFunc, error) {
 	})
 }
 
+// NewRateLimitAuthWithKey is the generic token-bucket
+// limiter keyed by keyFunc. NewRateLimitAuth (per user)
+// and NewRateLimitOptionalAuth (per user, else per IP)
+// are both built on it.
 func NewRateLimitAuthWithKey(cfg RateLimitConfig, keyFunc rateLimitKeyFunc) (echo.MiddlewareFunc, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
