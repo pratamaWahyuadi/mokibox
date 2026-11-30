@@ -13,7 +13,7 @@
 //     We never re-implement HMAC by hand - per SEC-05
 //     and the zitadel skill's critical note that the
 //     helper is the only safe way to keep dual-header
-//     + timestamp tolerance consistent with Zitadel.
+//   - timestamp tolerance consistent with Zitadel.
 //   - Rate limiting is phase 9's
 //     middleware.RateLimitWebhook. Phase 3 leaves the
 //     slot open so a future commit can add it without
@@ -40,6 +40,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
@@ -80,6 +81,7 @@ type webhookStore interface {
 type WebhookHandler struct {
 	Queries    webhookStore
 	SigningKey string
+	Live       liveStreamStopper
 
 	// deleteUser performs the full delete-cascade for a local
 	// user id (tombstone + row deletes + post-commit R2
@@ -265,6 +267,14 @@ func (h *WebhookHandler) handleUserRemoved(ctx context.Context, c echo.Context, 
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "lookup user"))
 	}
 
+	if h.Live != nil {
+		if err := h.Live.StopStreamsForHost(ctx, userID); err != nil {
+			slog.Error("stop live streams before user removal failed", "err", err, "user_id", userID)
+			return shared.RespondError(c, shared.NewAPIError(shared.CodeLiveStopIncomplete,
+				"user removal paused because a live publisher could not be disconnected; retry").
+				WithCause(err).WithStatus(http.StatusServiceUnavailable))
+		}
+	}
 	if err := h.deleteUser(ctx, userID); err != nil {
 		slog.Error("user.removed DeleteUserData failed", "err", err, "user_id", userID)
 		return shared.RespondError(c, err)
@@ -324,6 +334,14 @@ func (h *WebhookHandler) handleUserDeactivated(ctx context.Context, c echo.Conte
 	if err != nil {
 		slog.Error("DeactivateUser failed", "err", err, "user_id", userID)
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "deactivate user"))
+	}
+	if h.Live != nil {
+		if err := h.Live.StopStreamsForHost(ctx, userID); err != nil {
+			slog.Error("stop live streams after user deactivation failed", "err", err, "user_id", userID)
+			return shared.RespondError(c, shared.NewAPIError(shared.CodeLiveStopIncomplete,
+				"user deactivated, but a live publisher could not be disconnected; retry").
+				WithCause(err).WithStatus(http.StatusServiceUnavailable))
+		}
 	}
 	return shared.RespondOK(c, map[string]string{"status": "processed"})
 }

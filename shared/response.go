@@ -121,8 +121,8 @@ type errorEnvelope struct {
 
 // errorBody is the inner object of the error envelope.
 type errorBody struct {
-	Code    ErrorCode   `json:"code"`
-	Message string      `json:"message"`
+	Code    ErrorCode    `json:"code"`
+	Message string       `json:"message"`
 	Details []FieldError `json:"details,omitempty"`
 }
 

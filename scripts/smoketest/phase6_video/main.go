@@ -8,14 +8,14 @@
 //     no DB or R2 access, so they execute fast and
 //     are the most reliable regression net. They
 //     cover:
-//       - master playlist rewrites variant URIs to
-//         the API endpoint with a fresh media token.
-//       - variant playlist rewrites segment URIs to
-//         presigned R2 URLs.
-//       - empty / comment / absolute lines pass
-//         through unchanged.
-//       - defensive: hls_prefix without trailing
-//         slash is refused.
+//     - master playlist rewrites variant URIs to
+//     the API endpoint with a fresh media token.
+//     - variant playlist rewrites segment URIs to
+//     presigned R2 URLs.
+//     - empty / comment / absolute lines pass
+//     through unchanged.
+//     - defensive: hls_prefix without trailing
+//     slash is refused.
 //
 //  2. DB-only integration: seed a READY video with
 //     hls_prefix and verify GetVideoByID returns the
