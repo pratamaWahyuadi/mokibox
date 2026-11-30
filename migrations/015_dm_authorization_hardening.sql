@@ -1,8 +1,11 @@
 -- =====================================================
 -- 015_dm_authorization_hardening.sql - two-way DM blocks.
 -- A block denies DM eligibility in both directions and is
--- reused by Marketplace seller revocations to stop re-contact
--- through another listing. Forward-only; apply after 011.
+-- managed by the DM block endpoints. Marketplace contact
+-- revocation is separate: it stays sticky for one listing
+-- and only purges pair inbox rows when no other active
+-- grant or mutual follow still authorises the pair, so it
+-- does NOT insert dm_blocks. Forward-only; apply after 011.
 -- =====================================================
 
 CREATE TABLE dm_blocks (
