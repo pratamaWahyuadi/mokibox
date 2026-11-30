@@ -450,7 +450,8 @@ func (h *LiveHandler) kickLivePathWithVerification(ctx context.Context, path str
 type liveHostLifecycleStore interface {
 	ListLiveStreamPathsForHost(context.Context, uuid.UUID) ([]string, error)
 	EndLiveStreamsForHost(context.Context, uuid.UUID) error
-	EndAbandonedLiveStreams(context.Context) ([]string, error)
+	ListAbandonedLiveStreamPaths(context.Context) ([]string, error)
+	EndAbandonedLiveStreamPath(context.Context, string) error
 }
 
 // StopStreamsForHost is idempotent. It ends every row first so new publish
@@ -485,25 +486,53 @@ func (h *LiveHandler) StopStreamsForHost(ctx context.Context, hostUserID uuid.UU
 	return errors.Join(errs...)
 }
 
-// SweepAbandonedStreams ends stale streams that were created but never
-// stopped, then disconnects any matching publisher. It is called by the API
-// janitor so abandoned "created" rows do not accumulate forever.
+// SweepAbandonedStreams ends old streams that are no longer broadcasting.
+// Liveness comes from MediaMTX (planning/03_schema.md:414-415): a row older
+// than 24h may still be a legitimate long-running broadcast, so it is left
+// alone while its path is ready. A row is only ended after its publisher has
+// been kicked successfully; if the kick fails the row stays non-ended and a
+// later sweep retries it instead of silently losing the path.
 func (h *LiveHandler) SweepAbandonedStreams(ctx context.Context) (int, error) {
 	store, ok := h.Queries.(liveHostLifecycleStore)
 	if !ok {
 		return 0, fmt.Errorf("live host lifecycle store is not configured")
 	}
-	paths, err := store.EndAbandonedLiveStreams(ctx)
+	oldPaths, err := store.ListAbandonedLiveStreamPaths(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("end abandoned live streams: %w", err)
+		return 0, fmt.Errorf("list abandoned live streams: %w", err)
 	}
-	var errs []error
-	for _, path := range paths {
-		if err := h.kickLivePathWithVerification(ctx, path); err != nil {
-			errs = append(errs, fmt.Errorf("kick abandoned live path %s: %w", path, err))
+	if len(oldPaths) == 0 {
+		return 0, nil
+	}
+	// A failed MediaMTX request must NOT be interpreted as "all paths are
+	// dead" and must not end any row.
+	items, err := h.mediaMTXPaths(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("check mediamtx liveness before abandon sweep: %w", err)
+	}
+	ready := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.Ready {
+			ready[item.Name] = true
 		}
 	}
-	return len(paths), errors.Join(errs...)
+	var errs []error
+	ended := 0
+	for _, path := range oldPaths {
+		if ready[path] {
+			continue
+		}
+		if err := h.kickLivePathWithVerification(ctx, path); err != nil {
+			errs = append(errs, fmt.Errorf("kick abandoned live path %s: %w", path, err))
+			continue
+		}
+		if err := store.EndAbandonedLiveStreamPath(ctx, path); err != nil {
+			errs = append(errs, fmt.Errorf("end abandoned live path %s: %w", path, err))
+			continue
+		}
+		ended++
+	}
+	return ended, errors.Join(errs...)
 }
 
 // kickLivePath disconnects the current publisher of path.

@@ -445,8 +445,10 @@ func TestLiveMediaMTXAuth(t *testing.T) {
 
 type stubLiveLifecycleStore struct {
 	stubLiveStore
-	paths    []string
-	endCalls int
+	paths           []string
+	endCalls        int
+	endedAbandoned  []string
+	endAbandonedErr error
 }
 
 func (s *stubLiveLifecycleStore) ListLiveStreamPathsForHost(context.Context, uuid.UUID) ([]string, error) {
@@ -459,8 +461,15 @@ func (s *stubLiveLifecycleStore) EndLiveStreamsForHost(context.Context, uuid.UUI
 	s.endCalls++
 	return nil
 }
-func (s *stubLiveLifecycleStore) EndAbandonedLiveStreams(context.Context) ([]string, error) {
+func (s *stubLiveLifecycleStore) ListAbandonedLiveStreamPaths(context.Context) ([]string, error) {
 	return s.paths, nil
+}
+func (s *stubLiveLifecycleStore) EndAbandonedLiveStreamPath(_ context.Context, path string) error {
+	if s.endAbandonedErr != nil {
+		return s.endAbandonedErr
+	}
+	s.endedAbandoned = append(s.endedAbandoned, path)
+	return nil
 }
 
 func TestLiveStopStreamsForHostEndsBeforeKickAndRetriesEnd(t *testing.T) {
@@ -494,5 +503,71 @@ func TestLiveSweepAbandonedStreamsKicksReturnedPaths(t *testing.T) {
 	ended, err := h.SweepAbandonedStreams(context.Background())
 	if err != nil || ended != 1 {
 		t.Fatalf("SweepAbandonedStreams = %d, err=%v", ended, err)
+	}
+	if len(store.endedAbandoned) != 1 {
+		t.Fatalf("ended paths = %v, want the kicked path", store.endedAbandoned)
+	}
+}
+
+func TestLiveSweepAbandonedStreamsKeepsReadyLongBroadcast(t *testing.T) {
+	path := "u12345678_abcdef0123456789abcdef01"
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[{"name":"` + path + `","ready":true}],"pageCount":1}`))
+	}))
+	defer mtx.Close()
+	store := &stubLiveLifecycleStore{paths: []string{path}}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := h.SweepAbandonedStreams(context.Background())
+	if err != nil || ended != 0 {
+		t.Fatalf("SweepAbandonedStreams = %d, err=%v", ended, err)
+	}
+	if len(store.endedAbandoned) != 0 {
+		t.Fatalf("ended paths = %v, want none for a ready broadcast", store.endedAbandoned)
+	}
+}
+
+func TestLiveSweepAbandonedStreamsRetriesFailedKick(t *testing.T) {
+	path := "u12345678_abcdef0123456789abcdef01"
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"items":[{"name":"` + path + `","ready":false,"source":{"type":"rtmpConn","id":"conn-1"}}],"pageCount":1}`))
+	}))
+	defer mtx.Close()
+	store := &stubLiveLifecycleStore{paths: []string{path}}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := h.SweepAbandonedStreams(context.Background())
+	if err == nil {
+		t.Fatal("failed kick must be reported so a later sweep retries")
+	}
+	if ended != 0 || len(store.endedAbandoned) != 0 {
+		t.Fatalf("ended=%d paths=%v, want row left non-ended for retry", ended, store.endedAbandoned)
+	}
+}
+
+func TestLiveSweepAbandonedStreamsSkipsWhenMediaMTXUnavailable(t *testing.T) {
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer mtx.Close()
+	store := &stubLiveLifecycleStore{paths: []string{"u12345678_abcdef0123456789abcdef01"}}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := h.SweepAbandonedStreams(context.Background())
+	if err == nil {
+		t.Fatal("MediaMTX failure must not be treated as all paths dead")
+	}
+	if ended != 0 || len(store.endedAbandoned) != 0 {
+		t.Fatalf("ended=%d paths=%v, want no DB change", ended, store.endedAbandoned)
 	}
 }

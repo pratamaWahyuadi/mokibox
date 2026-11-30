@@ -42,34 +42,15 @@ func (q *Queries) CreateLiveStream(ctx context.Context, arg CreateLiveStreamPara
 	return i, err
 }
 
-const endAbandonedLiveStreams = `-- name: EndAbandonedLiveStreams :many
+const endAbandonedLiveStreamPath = `-- name: EndAbandonedLiveStreamPath :exec
 UPDATE live_streams
 SET status = 'ended', ended_at = NOW()
-WHERE status <> 'ended' AND created_at <= NOW() - INTERVAL '24 hours'
-RETURNING path
+WHERE path = $1 AND status <> 'ended'
 `
 
-func (q *Queries) EndAbandonedLiveStreams(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, endAbandonedLiveStreams)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			return nil, err
-		}
-		items = append(items, path)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+func (q *Queries) EndAbandonedLiveStreamPath(ctx context.Context, path string) error {
+	_, err := q.db.ExecContext(ctx, endAbandonedLiveStreamPath, path)
+	return err
 }
 
 const endLiveStream = `-- name: EndLiveStream :one
@@ -185,6 +166,38 @@ func (q *Queries) GetLiveStreamWithHost(ctx context.Context, id uuid.UUID) (GetL
 		&i.DisplayName,
 	)
 	return i, err
+}
+
+const listAbandonedLiveStreamPaths = `-- name: ListAbandonedLiveStreamPaths :many
+SELECT path FROM live_streams
+WHERE status <> 'ended' AND created_at <= NOW() - INTERVAL '24 hours'
+`
+
+// Janitor candidates are selected without changing the row. The handler
+// checks MediaMTX liveness first and only ends a row after its publisher
+// has been kicked successfully, so a failed kick stays retryable and a
+// stream that is still broadcasting past 24h is not killed.
+func (q *Queries) ListAbandonedLiveStreamPaths(ctx context.Context) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listAbandonedLiveStreamPaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveLiveStreams = `-- name: ListActiveLiveStreams :many
