@@ -98,11 +98,6 @@ const (
 	// avoiding it now would force a later edit.
 	CodeRateLimited ErrorCode = "RATE_LIMITED"
 
-	CodeDMDeviceStale         ErrorCode = "DM_DEVICE_STALE"
-	CodeDMKeyUnavailable      ErrorCode = "DM_KEY_UNAVAILABLE"
-	CodeDMIdempotencyConflict ErrorCode = "DM_IDEMPOTENCY_CONFLICT"
-	CodeDMInboxFull           ErrorCode = "DM_INBOX_FULL"
-
 	// CodeUsernameChangeCooldown is returned when the user
 	// tries to change their username within the 7-day
 	// cooldown window. 429 (semantically "try again later";
@@ -144,10 +139,6 @@ var knownErrorCodes = []ErrorCode{
 	CodeWebhookInvalidSignature,
 	CodeWebhookEventUnsupported,
 	CodeRateLimited,
-	CodeDMDeviceStale,
-	CodeDMKeyUnavailable,
-	CodeDMIdempotencyConflict,
-	CodeDMInboxFull,
 	CodeUsernameChangeCooldown,
 	CodeUsernameTaken,
 	CodeInternalError,
@@ -171,10 +162,6 @@ var (
 	ErrWebhookEvent           = errors.New("webhook event unsupported")
 	ErrInternal               = errors.New("internal error")
 	ErrRateLimited            = errors.New("rate limited")
-	ErrDMDeviceStale          = errors.New("dm device stale")
-	ErrDMKeyUnavailable       = errors.New("dm key unavailable")
-	ErrDMIdempotencyConflict  = errors.New("dm idempotency conflict")
-	ErrDMInboxFull            = errors.New("dm inbox full")
 	ErrUsernameChangeCooldown = errors.New("username change cooldown")
 	ErrUsernameTaken          = errors.New("username taken")
 )
@@ -214,11 +201,6 @@ func httpStatusFor(err error) int {
 		return http.StatusTooManyRequests
 	case errors.Is(err, ErrUsernameTaken):
 		return http.StatusConflict
-	case errors.Is(err, ErrDMDeviceStale),
-		errors.Is(err, ErrDMKeyUnavailable),
-		errors.Is(err, ErrDMIdempotencyConflict),
-		errors.Is(err, ErrDMInboxFull):
-		return http.StatusConflict
 	case errors.Is(err, ErrInternal):
 		return http.StatusInternalServerError
 	default:
@@ -246,8 +228,7 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusForbidden
 	case CodeNotFound:
 		return http.StatusNotFound
-	case CodeVideoStatusConflict, CodeAvatarUploadConflict, CodeVideoNotReady, CodeUploadMissing,
-		CodeDMDeviceStale, CodeDMKeyUnavailable, CodeDMIdempotencyConflict, CodeDMInboxFull:
+	case CodeVideoStatusConflict, CodeAvatarUploadConflict, CodeVideoNotReady, CodeUploadMissing:
 		return http.StatusConflict
 	case CodeRateLimited, CodeUsernameChangeCooldown:
 		return http.StatusTooManyRequests
@@ -293,14 +274,6 @@ func codeFor(err error) ErrorCode {
 		return CodeUsernameChangeCooldown
 	case errors.Is(err, ErrUsernameTaken):
 		return CodeUsernameTaken
-	case errors.Is(err, ErrDMDeviceStale):
-		return CodeDMDeviceStale
-	case errors.Is(err, ErrDMKeyUnavailable):
-		return CodeDMKeyUnavailable
-	case errors.Is(err, ErrDMIdempotencyConflict):
-		return CodeDMIdempotencyConflict
-	case errors.Is(err, ErrDMInboxFull):
-		return CodeDMInboxFull
 	default:
 		return CodeInternalError
 	}

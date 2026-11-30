@@ -50,8 +50,9 @@ mention konfliknya, bukan diam-diam pilih satu.
 
 - Agent **tidak pernah self-merge** PR.
 - Setelah PR siap, tanyakan: merge sekarang atau nanti.
-- Perubahan deploy-infra (VPS, aaPanel, nginx, cert) hidup di branch khusus
-  (`deploy/aapanel`), bukan `main`.
+- Produksi VPS deploy dari `main` (sejak 2026-11-30; dulu
+  `deploy/aapanel`). Perubahan deploy-infra (compose, nginx, cert) tetap
+  lewat branch fitur + PR ke `main` — tidak commit langsung di VPS.
 
 ## Deviasi dari Spec: di Patch Inline, Bukan Dicatat
 

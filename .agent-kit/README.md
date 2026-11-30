@@ -116,7 +116,7 @@ penyesuaian nama file. Prinsip intinya:
 - Integration script harus rerunnable (reset state, buktikan 2x).
 - Merge = keputusan manusia, tidak pernah agent self-merge.
 - Angka di self-report wajib di-grep ulang, bukan taken from issue body.
-- Deploy-infra di branch khusus, bukan `main`.
+- Deploy-infra lewat PR ke `main`; VPS deploy dari `main`.
 
 (Rincian lengkap + konteksnya: `WORKING-STANDARDS.md`)
 

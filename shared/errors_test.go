@@ -32,10 +32,6 @@ func TestErrorMapping(t *testing.T) {
 		{ErrRateLimited, http.StatusTooManyRequests, CodeRateLimited},
 		{ErrUsernameChangeCooldown, http.StatusTooManyRequests, CodeUsernameChangeCooldown},
 		{ErrUsernameTaken, http.StatusConflict, CodeUsernameTaken},
-		{ErrDMDeviceStale, http.StatusConflict, CodeDMDeviceStale},
-		{ErrDMKeyUnavailable, http.StatusConflict, CodeDMKeyUnavailable},
-		{ErrDMIdempotencyConflict, http.StatusConflict, CodeDMIdempotencyConflict},
-		{ErrDMInboxFull, http.StatusConflict, CodeDMInboxFull},
 		{ErrInternal, http.StatusInternalServerError, CodeInternalError},
 	}
 	for _, c := range cases {
@@ -89,10 +85,6 @@ var allErrorCodes = map[ErrorCode]int{
 	CodeRateLimited:             http.StatusTooManyRequests,
 	CodeUsernameChangeCooldown:  http.StatusTooManyRequests,
 	CodeUsernameTaken:           http.StatusConflict,
-	CodeDMDeviceStale:           http.StatusConflict,
-	CodeDMKeyUnavailable:        http.StatusConflict,
-	CodeDMIdempotencyConflict:   http.StatusConflict,
-	CodeDMInboxFull:             http.StatusConflict,
 	CodeInternalError:           http.StatusInternalServerError,
 }
 
