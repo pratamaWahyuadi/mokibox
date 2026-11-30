@@ -188,9 +188,10 @@ func (w *Worker) run(ctx context.Context) error {
 // asynq server, and tears down on exit.
 //
 // Exit codes:
-//   0 - clean shutdown on signal.
-//   1 - startup error (config, deps, server build).
-//   2 - asynq server stopped with a non-signal error.
+//
+//	0 - clean shutdown on signal.
+//	1 - startup error (config, deps, server build).
+//	2 - asynq server stopped with a non-signal error.
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,

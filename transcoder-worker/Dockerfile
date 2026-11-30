@@ -2,7 +2,7 @@
 # =====================================================
 # transcoder-worker - multi-stage build
 #
-# Build stage: golang:1.25.5-alpine - matches the Go
+# Build stage: golang:1.26.11-alpine - matches the Go
 # version pinned in go.mod. The repo's single Go module
 # is rooted at the repo root, so the build context is
 # "." (set in docker-compose.yml) and we build the
@@ -31,7 +31,7 @@
 # =====================================================
 
 # ---------------- Build stage ----------------
-FROM golang:1.25.5-alpine AS build
+FROM golang:1.26.11-alpine AS build
 
 WORKDIR /src
 

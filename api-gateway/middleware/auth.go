@@ -10,18 +10,18 @@
 // JWT signature verification, JWKS fetch, or audience
 // checks by hand - per SEC-07). This file is responsible
 // for:
-//   1. Extracting the bearer token from the request.
-//   2. Asking the configured TokenVerifier to validate
-//      the token against Zitadel (JWKS + issuer +
-//      audience + expiry + algorithm, all done by
-//      authorization.DefaultJWTAuthorization).
-//   3. Reading the `sub` claim from the verified context.
-//   4. Resolving the local *db.User (get-or-create on
-//      first login).
-//   5. Rejecting deactivated users (is_active=false) with
-//      401 UNAUTHORIZED.
-//   6. Storing *db.User on the Echo context so downstream
-//      handlers can read it via UserFromContext.
+//  1. Extracting the bearer token from the request.
+//  2. Asking the configured TokenVerifier to validate
+//     the token against Zitadel (JWKS + issuer +
+//     audience + expiry + algorithm, all done by
+//     authorization.DefaultJWTAuthorization).
+//  3. Reading the `sub` claim from the verified context.
+//  4. Resolving the local *db.User (get-or-create on
+//     first login).
+//  5. Rejecting deactivated users (is_active=false) with
+//     401 UNAUTHORIZED.
+//  6. Storing *db.User on the Echo context so downstream
+//     handlers can read it via UserFromContext.
 package middleware
 
 import (

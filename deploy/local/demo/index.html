@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MokiBox — Demo Lokal</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;background:#0f1720;color:#e6edf3}
+  h1{color:#4dd0e1} a.card{display:block;background:#182430;border:1px solid #263646;border-radius:12px;
+    padding:1.2rem;margin:1rem 0;color:#e6edf3;text-decoration:none}
+  a.card:hover{border-color:#4dd0e1} .sub{color:#8fa3b3;font-size:.9rem}
+  .top{display:flex;justify-content:space-between;align-items:center}
+  button{background:#4dd0e1;border:0;border-radius:8px;padding:.5rem 1rem;cursor:pointer}
+</style></head>
+<body>
+  <div class="top"><h1>MokiBox — Demo Lokal</h1><span id="who" class="sub"></span></div>
+  <p class="sub">Semua berjalan di mesin ini (Live, Shop, Chat E2EE). Login dulu dengan akun tes.</p>
+  <p><button onclick="login('/demo/')">Login dengan Zitadel</button>
+     <button onclick="logout()" style="background:#33454f">Logout</button>
+     <a href="/api/docs/" target="_blank" style="color:#4dd0e1;margin-left:1rem">Buka Swagger UI ↗</a></p>
+  <a class="card" href="/demo/chat.html"><h2>💬 Chat E2EE</h2><div class="sub">Chat terenkripsi Matrix (Element) & relay DM yang tersambung ke Shop.</div></a>
+  <p class="sub" id="status"></p>
+  <script src="/demo/auth.js"></script>
+  <script>
+    (async () => {
+      if (token()) {
+        try { const me = await api('/api/users/me'); el('who').textContent = 'Login: ' + me.data.username; el('status').textContent = 'Backend sehat & terautentikasi.'; }
+        catch(e){ el('status').textContent = e.message; }
+      } else el('status').textContent = 'Belum login.';
+    })();
+  </script>
+</body></html>

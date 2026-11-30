@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chat — MokiBox Demo</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:760px;margin:1.5rem auto;padding:0 1rem;background:#0f1720;color:#e6edf3}
+ h1{color:#4dd0e1} h2{color:#7ee0ea} .card{background:#182430;border:1px solid #263646;border-radius:12px;padding:1.1rem;margin:1rem 0}
+ a{color:#4dd0e1} .muted{color:#8fa3b3} code,pre{background:#101a22;border-radius:6px;padding:.15rem .35rem} pre{padding:.7rem;overflow:auto}
+ .btn{display:block;background:#4dd0e1;color:#07151b;border-radius:10px;padding:1rem;text-decoration:none;font-weight:800;font-size:1.05rem;text-align:center;margin:.7rem 0}
+ .secondary{background:#33454f;color:#e6edf3}.ok{color:#7ee08a}.step{font-size:.85rem;color:#8fa3b3;margin-top:.7rem}
+ .hint{background:#102a33;border-left:4px solid #4dd0e1;padding:.7rem .9rem;border-radius:6px;margin:.8rem 0}
+</style></head>
+<body>
+ <h1>💬 Chat MokiBox</h1>
+ <p><a href="/demo/">← Beranda</a></p>
+
+ <div class="card">
+  <h2>Untuk Bos: tinggal klik</h2>
+  <p class="ok"><b>Tidak perlu memilih server, membuat room, atau mengundang akun.</b> Room sudah siap dan langsung terbuka setelah login.</p>
+  <div id="ready" style="display:none">
+   <a id="loginLink" class="btn" target="_blank" rel="noopener">🔐 Masuk &amp; Buka Chat</a>
+   <p class="muted">Akun A — username <code>test1</code> · password <code>MokiTest1-A</code></p>
+   <div class="hint muted">
+    Di halaman login: isi username, klik <b>Continue</b>, isi password, lalu klik <b>Continue</b>.
+    Setelah itu chat langsung terbuka.
+   </div>
+   <p class="muted"><b>Selalu minta login:</b> setiap klik tombol di atas akan membuka halaman login Zitadel lagi.
+    Kalau sebelumnya tidak sengaja login dengan akun lain, cukup klik tombol itu lagi dan login dengan
+    <code>test1</code> atau <code>test2</code>. Sesi chat lama dibersihkan otomatis, jadi tidak ada error sesi lama.</p>
+   <a id="roomLink" class="btn secondary" target="_blank" rel="noopener">💬 Kalau belum terbuka, klik di sini</a>
+   <p class="muted">Ketik pesan di kotak paling bawah, lalu tekan <b>Enter</b>. Pesan di room ini terenkripsi end-to-end.</p>
+   <p class="muted"><b>Jika muncul kotak “Verifikasi sesi ini” atau “Aktifkan notifikasi”:</b> klik <b>Nanti</b> / <b>Abaikan</b>. Itu hanya pengaturan opsional, chat tetap bisa dipakai.</p>
+  <p class="muted"><b>Untuk demo dua arah:</b> login Akun A dan Akun B dulu (dua jendela), baru kirim pesan. Pesan yang dikirim sebelum Akun B login tidak bisa dibaca Akun B — ini perilaku normal enkripsi end-to-end.</p>
+  </div>
+  <p id="notready" class="muted">Menyiapkan room…</p>
+ </div>
+
+ <div class="card">
+  <h2>Coba balas dengan Akun B</h2>
+  <ol class="muted">
+   <li>Buka halaman ini di jendela <b>Incognito/Private</b> atau profil browser lain.</li>
+   <li>Klik <b>Masuk &amp; Buka Chat</b>, lalu login dengan username <code>test2</code> dan password <code>MokiTest2-B</code>.</li>
+   <li>Room yang sama langsung terbuka—tidak perlu menerima undangan. Kirim pesan dari kedua jendela.</li>
+  </ol>
+ </div>
+
+ <div class="card">
+  <h2>Chat dari Shop</h2>
+  <p class="muted">Di <a href="/demo/shop.html">Shop</a>, klik <b>💬 Contact Seller</b> pada listing. Itu memberi izin DM buyer ↔ seller tanpa saling follow. Untuk pemeriksaan teknis E2EE relay, jalankan:</p>
+  <pre>bash scripts/local/chat-demo.sh</pre>
+  <p class="muted">Sukses bila muncul <code>DMDEMO_OK</code>.</p>
+ </div>
+
+ <details class="card">
+  <summary>Informasi teknis (tidak perlu dibaca untuk demo)</summary>
+  <p class="muted">UI chat adalah Element yang di-host sendiri di <code>chat.mokibox.my.id</code>, dengan homeserver Tuwunel dan room terenkripsi yang dibuat oleh <code>scripts/local/chat-room-provision.sh</code>. Cek homeserver: <a href="https://chat.mokibox.my.id/_matrix/client/versions" target="_blank" rel="noopener">JSON versions</a>.</p>
+ </details>
+ <script>
+  (async()=>{
+    try{
+      const r=await fetch('/demo/matrix-room.json',{cache:'no-store'});
+      if(!r.ok)throw new Error('room belum diprovisioning');
+      const cfg=await r.json();
+      el('loginLink').href=cfg.login_url;
+      el('roomLink').href=cfg.room_url;
+      el('ready').style.display='block';
+      el('notready').style.display='none';
+    }catch(e){
+      el('notready').textContent='Room belum siap. Jalankan: bash scripts/local/chat-room-provision.sh';
+    }
+  })();
+  function el(id){return document.getElementById(id);}
+ </script>
+</body></html>

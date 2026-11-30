@@ -4,7 +4,8 @@
 // `make reconcile-once-dry`.
 //
 // Usage:
-//   go run ./scripts/smoketest/reconcile_enqueue -batch 100 -dry-run=false
+//
+//	go run ./scripts/smoketest/reconcile_enqueue -batch 100 -dry-run=false
 //
 // Reads REDIS_ADDR / REDIS_PASSWORD from env. Exit 0 on
 // success.
