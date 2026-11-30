@@ -34,7 +34,17 @@
 
   try {
     // Start from a clean session so switching Zitadel accounts does not
-    // leave the previous Element session/crypto state behind.
+    // leave the previous Element session/crypto state behind. Element's
+    // loginToken exchange still needs the homeserver URL in localStorage;
+    // keep that non-session setting and restore it from config.json when
+    // this is the first login in a fresh browser.
+    // Element 1.12.36 exchanges loginToken using mx_sso_hs_url (set by its
+    // own SSO start), not mx_hs_url. Keep both non-session keys.
+    var saved = {};
+    ["mx_hs_url", "mx_is_url", "mx_sso_hs_url", "mx_sso_is_url"].forEach(function (k) {
+      var v = localStorage.getItem(k);
+      if (v !== null) saved[k] = v;
+    });
     localStorage.clear();
     sessionStorage.clear();
     try {
@@ -50,6 +60,15 @@
     } catch (cleanupErr) {
       console.warn("storage cleanup", cleanupErr);
     }
+    if (saved.mx_hs_url && !saved.mx_sso_hs_url) saved.mx_sso_hs_url = saved.mx_hs_url;
+    if (!saved.mx_hs_url || !saved.mx_sso_hs_url) {
+      var cfg = await fetch("/config.json", { cache: "no-store" }).then(function (r) { return r.json(); });
+      var hs = cfg && cfg.default_server_config && cfg.default_server_config["m.homeserver"];
+      if (!hs || !hs.base_url) throw new Error("config.json tidak memuat homeserver");
+      if (!saved.mx_hs_url) saved.mx_hs_url = hs.base_url;
+      if (!saved.mx_sso_hs_url) saved.mx_sso_hs_url = hs.base_url;
+    }
+    Object.keys(saved).forEach(function (k) { localStorage.setItem(k, saved[k]); });
 
     // Hand the one-time SSO token to Element itself. Element exchanges it
     // via m.login.token and runs its own crypto / device-verification setup.
