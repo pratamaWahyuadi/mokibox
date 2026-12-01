@@ -79,6 +79,7 @@ import (
 	"github.com/labstack/echo/v4"
 	"golang.org/x/time/rate"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 
 	"github.com/pratamaWahyuadi/mokibox/api-gateway/handlers"
@@ -247,6 +248,57 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	}, trustedProxyCIDRs)
 	if err != nil {
 		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for feed: %v", err))
+	}
+
+	if d.Cfg != nil && d.Cfg.DME2EEEnabled {
+		apiDelivery := e.Group("/api", authenticate)
+		dmHandler, err := handlers.NewDMHandler(d.Queries, d.DB, d.Cfg.DMInboxTTL)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewDMHandler: %v", err))
+		}
+		dmControlLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(1.0 / 3.0),
+			Burst:         20,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for DM control: %v", err))
+		}
+		dmDeliveryLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(10),
+			Burst:         120,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for DM delivery: %v", err))
+		}
+		dmKeyBundleLimit, err := middleware.NewRateLimitAuthWithKey(middleware.RateLimitConfig{
+			Rate:          rate.Limit(0.2),
+			Burst:         5,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		}, func(c echo.Context) (string, error) {
+			userID, ok := middleware.UserIDFromContext(c)
+			if !ok || userID == uuid.Nil {
+				return "", shared.Wrap(shared.ErrUnauthorized, "rate limit requires authenticated user")
+			}
+			return "dm:key:" + userID.String() + ":" + c.Param("id"), nil
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuthWithKey for DM key bundle: %v", err))
+		}
+		dmControl := api.Group("/dm", dmControlLimit)
+		dmDelivery := apiDelivery.Group("/dm", dmDeliveryLimit)
+		dmControl.POST("/device", dmHandler.RegisterDevice)
+		dmControl.POST("/device/one-time-keys", dmHandler.UploadOneTimeKeys)
+		dmControl.GET("/users/:id/key-bundle", dmHandler.GetKeyBundle, dmKeyBundleLimit)
+		dmControl.POST("/blocks/:id", dmHandler.BlockUser)
+		dmControl.DELETE("/blocks/:id", dmHandler.UnblockUser)
+		dmDelivery.POST("/messages", dmHandler.SendMessage)
+		dmDelivery.GET("/inbox", dmHandler.PollInbox)
+		dmDelivery.POST("/inbox/:message_id/ack", dmHandler.AcknowledgeMessage)
 	}
 
 	uh, err := handlers.NewUserHandler(d.Queries, d.R2, d.Queue, d.Cfg)
@@ -466,6 +518,9 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	e.RouteNotFound("/api/*", notFound)
 	if marketplaceEnabled {
 		e.RouteNotFound("/api/marketplace/*", notFound)
+	}
+	if d.Cfg != nil && d.Cfg.DME2EEEnabled {
+		e.RouteNotFound("/api/dm/*", notFound)
 	}
 
 	return e

@@ -94,6 +94,24 @@ services:
         aliases:
           - auth.mokibox.my.id
 
+  tuwunel:
+    environment:
+      # Tuwunel parses bare numeric env values as integers; force strings by
+      # embedding quotes so the all-digit Zitadel client IDs stay strings.
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: '"${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
+      # Tuwunel requires this exact callback path (v1.8.1 docs).
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_SERVER_NAME: '"${TUWUNEL_SERVER_NAME}"'
+      # Trust the local mkcert CA when exchanging the OIDC code with Zitadel.
+      SSL_CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+    # Local demo: lift the pids cap. RocksDB spawns many background threads and
+    # the production pids_limit=200 triggers os error 11 (EAGAIN) on this host.
+    pids_limit: 0
+
 networks:
   zitadel:
     name: zitadel

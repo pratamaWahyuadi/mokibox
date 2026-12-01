@@ -243,6 +243,9 @@ func main() {
 		go runMarketplaceJanitor(ctx, queries, mh, handlers.NewTaskEnqueuer(asynqClient),
 			cfg.MarketplaceSweepInterval, int32(cfg.MarketplaceSweepBatch))
 	}
+	if cfg.DME2EEEnabled {
+		go runDMJanitor(ctx, queries, time.Hour)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,

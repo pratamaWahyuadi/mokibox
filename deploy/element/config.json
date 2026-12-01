@@ -1,0 +1,26 @@
+{
+    "default_server_config": {
+        "m.homeserver": {
+            "base_url": "https://chat.mokibox.my.id",
+            "server_name": "chat.mokibox.my.id"
+        }
+    },
+    "disable_custom_urls": true,
+    "disable_guests": true,
+    "disable_3pid_login": true,
+    "force_verification": true,
+    "brand": "MokiBox Chat",
+    "default_theme": "light",
+    "default_federate": false,
+    "show_labs_settings": false,
+    "room_directory": {
+        "servers": []
+    },
+    "enable_presence_by_hs_url": {
+        "https://chat.mokibox.my.id": false
+    },
+    "setting_defaults": {
+        "breadcrumbs": true
+    },
+    "features": {}
+}

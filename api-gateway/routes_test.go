@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,5 +128,36 @@ func TestUnknownAPIRouteSkipsAuthAndRateLimit(t *testing.T) {
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("live-enabled unknown route returned %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDMRoutesFollowFeatureFlag(t *testing.T) {
+	wantRoutes := []struct {
+		method string
+		path   string
+	}{
+		{"POST", "/api/dm/device"},
+		{"POST", "/api/dm/device/one-time-keys"},
+		{"GET", "/api/dm/users/:id/key-bundle"},
+		{"POST", "/api/dm/messages"},
+		{"GET", "/api/dm/inbox"},
+		{"POST", "/api/dm/inbox/:message_id/ack"},
+	}
+	for _, enabled := range []bool{false, true} {
+		router := newRouteTestRouter(t, enabled, false)
+		routes := make(map[string]bool)
+		for _, route := range router.Routes() {
+			routes[route.Method+" "+route.Path] = true
+			if strings.HasPrefix(route.Path, "/api") && strings.Contains(route.Path, "*") &&
+				route.Method != echo.RouteNotFound {
+				t.Fatalf("unexpected catch-all API route %s %s", route.Method, route.Path)
+			}
+		}
+		for _, want := range wantRoutes {
+			key := want.method + " " + want.path
+			if routes[key] != enabled {
+				t.Fatalf("enabled=%v route %s present=%v", enabled, key, routes[key])
+			}
+		}
 	}
 }
