@@ -99,7 +99,6 @@ services:
     image: ghcr.io/matrix-construct/tuwunel:v1.8.1
     container_name: mokibox-tuwunel
     restart: unless-stopped
-    command: ["tuwunel"]
     environment:
       TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
@@ -145,6 +144,30 @@ services:
         aliases:
           - element
 
+  mediamtx:
+    image: bluenviron/mediamtx:1.15.5
+    container_name: mokibox-mediamtx
+    restart: unless-stopped
+    environment:
+      MTX_AUTHHTTPADDRESS: "http://api-gateway:8080/api/live/mediamtx/auth?secret=${LIVE_AUTH_SECRET}"
+      MTX_WEBRTCADDITIONALHOSTS: ""
+    volumes:
+      - ./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - liverecordings:/recordings
+    ports:
+      - "1935:1935"
+      - "8189:8189/udp"
+      - "8890:8890/udp"
+    expose:
+      - "8888"
+      - "8889"
+      - "9996"
+      - "9997"
+    networks:
+      backend:
+        aliases:
+          - mediamtx
+
 networks:
   zitadel:
     name: zitadel
@@ -153,3 +176,4 @@ networks:
 volumes:
   miniodata:
   tuwuneldata:
+  liverecordings:
