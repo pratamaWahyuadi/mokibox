@@ -3266,6 +3266,261 @@
           }
         }
       }
+    },
+    "/api/live/streams": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "createLiveStream",
+        "summary": "Create a stream and mint its path-bound publish token.",
+        "description": "Requires LIVE_ENABLED=true and a JWT. Publish to rtmp_url with ?token=<publish_token>. The token cannot be used for another path and expires at token_expires_at.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Stream created; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveCreateData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "listLiveStreams",
+        "summary": "List recently created, not-ended streams with current MediaMTX liveness.",
+        "description": "Public. If the MediaMTX control API is unavailable, the list remains available with is_live=false. Ended streams can be replayed via https://live.mokibox.my.id/playback/list?path=<path> and /playback/get (MP4, retained 24h).",
+        "security": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "include_ended",
+            "in": "query",
+            "required": false,
+            "description": "Set true to include ended streams for replay/VOD. Default false returns only not-ended streams.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream list; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveListData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}": {
+      "get": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "getLiveStream",
+        "summary": "Read one stream and its playback URLs.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Object with a stream property containing LiveStream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/LiveStream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/stop": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "stopLiveStream",
+        "summary": "End a stream and disconnect its active publisher.",
+        "description": "Owner only and idempotent. Retrying an already-ended stream repeats the MediaMTX disconnect check. A 503 LIVE_STOP_INCOMPLETE means the DB is ended but the publisher disconnect failed; retry this endpoint.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream ended; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveStopData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "LIVE_STOP_INCOMPLETE; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/mediamtx/auth": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "mediaMTXAuth",
+        "summary": "Internal MediaMTX authentication callback.",
+        "description": "Not part of the public client API. Nginx returns 403 for this exact path; MediaMTX calls it over the internal Docker network with the configured secret.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "secret",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveMediaMTXAuthRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Action allowed."
+          },
+          "400": {
+            "description": "Malformed callback body."
+          },
+          "401": {
+            "description": "Wrong callback secret."
+          },
+          "403": {
+            "description": "Action, path, or publish token denied."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4581,6 +4836,11 @@
           "webrtc_url": {
             "type": "string",
             "format": "uri"
+          },
+          "replay_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "MediaMTX recording list for this path; pick a start/duration span and request the MP4 from /playback/get."
           }
         }
       },

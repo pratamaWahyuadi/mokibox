@@ -161,3 +161,29 @@ func TestDMRoutesFollowFeatureFlag(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveRoutesFollowFeatureFlag(t *testing.T) {
+	wantRoutes := []struct {
+		method string
+		path   string
+	}{
+		{"POST", "/api/live/streams"},
+		{"POST", "/api/live/streams/:id/stop"},
+		{"GET", "/api/live/streams"},
+		{"GET", "/api/live/streams/:id"},
+		{"POST", "/api/live/mediamtx/auth"},
+	}
+	for _, enabled := range []bool{false, true} {
+		router := newRouteTestRouter(t, false, false, enabled)
+		routes := make(map[string]bool)
+		for _, route := range router.Routes() {
+			routes[route.Method+" "+route.Path] = true
+		}
+		for _, want := range wantRoutes {
+			key := want.method + " " + want.path
+			if routes[key] != enabled {
+				t.Fatalf("enabled=%v route %s present=%v", enabled, key, routes[key])
+			}
+		}
+	}
+}

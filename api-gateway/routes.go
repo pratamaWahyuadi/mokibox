@@ -507,6 +507,48 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		marketplace.POST("/moderation/reports/:id/review", mh.ReviewReport, marketplaceWriteLimit)
 	}
 
+	// Live streaming (MediaMTX). Publishing is authenticated;
+	// listing and watching are public so a shared link works
+	// without a login. The MediaMTX auth callback is mounted
+	// on the root Echo and protected by a URL secret; nginx
+	// blocks it from the outside (see deploy/nginx/*.conf).
+	liveEnabled := d.Cfg != nil && d.Cfg.LiveEnabled
+	if liveEnabled {
+		lh, err := handlers.NewLiveHandler(d.Queries, d.Cfg)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewLiveHandler: %v", err))
+		}
+		// Account lifecycle paths use the same MediaMTX client so disabled or
+		// deleted hosts cannot leave an orphaned publisher behind.
+		wh.Live = lh
+		ah.Live = lh
+		liveWriteLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(0.1), // 6 per minute
+			Burst:         5,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for live writes: %v", err))
+		}
+		// Live reads are public, so the limiter must not trust a
+		// client-supplied X-Forwarded-For: nginx is the only proxy
+		// allowed to set it (TRUSTED_PROXY_CIDRS). The optional-auth
+		// limiter keys anonymous callers by that resolved IP and
+		// authenticated callers by user id.
+		liveReadLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+			Rate: rate.Limit(2), Burst: 30, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+		}, trustedProxyCIDRs)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for live reads: %v", err))
+		}
+		api.POST("/live/streams", lh.CreateStream, liveWriteLimit)
+		api.POST("/live/streams/:id/stop", lh.EndStream, liveWriteLimit)
+		e.GET("/api/live/streams", lh.ListStreams, liveReadLimit)
+		e.GET("/api/live/streams/:id", lh.GetStream, liveReadLimit)
+		e.POST("/api/live/mediamtx/auth", lh.MediaMTXAuth)
+	}
+
 	// Public API-contract docs: the raw OpenAPI spec and a
 	// minimal Swagger UI index, mounted outside the auth
 	// group so the contract is readable anonymously.
@@ -521,6 +563,9 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	}
 	if d.Cfg != nil && d.Cfg.DME2EEEnabled {
 		e.RouteNotFound("/api/dm/*", notFound)
+	}
+	if liveEnabled {
+		e.RouteNotFound("/api/live/*", notFound)
 	}
 
 	return e
