@@ -31,3 +31,11 @@ vendor/
 .vscode/
 .DS_Store
 Thumbs.db
+deploy/local/secrets/
+deploy/local/certs/
+.tools/
+
+# Machine-local OpenCode provider configuration. Keep credentials out of Git
+# and deployment archives; use environment/file substitution instead.
+opencode.json
+opencode.jsonc

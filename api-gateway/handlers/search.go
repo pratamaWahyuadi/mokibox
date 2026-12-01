@@ -266,9 +266,7 @@ func parseOffsetCursor(raw string) (int, error) {
 	if err == nil {
 		rawStr = string(decoded)
 	}
-	if strings.HasPrefix(rawStr, "offset:") {
-		rawStr = strings.TrimPrefix(rawStr, "offset:")
-	}
+	rawStr = strings.TrimPrefix(rawStr, "offset:")
 	val, err := strconv.Atoi(rawStr)
 	if err != nil || val < 0 || val > maxOffset {
 		return 0, fmt.Errorf("invalid cursor format")

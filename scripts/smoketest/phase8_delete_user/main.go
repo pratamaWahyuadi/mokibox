@@ -140,18 +140,18 @@ func run() error {
 	// Now A likes + comments on B's video. B's
 	// counters go to 2 likes, 1 comment.
 	if err := likeTx(ctx, sqlDB, q, userA, videoB); err != nil {
-		return fmt.Errorf("A like B: %w", err)
+		return fmt.Errorf("a like b: %w", err)
 	}
 	if err := commentTx(ctx, sqlDB, q, userA, videoB, "nice"); err != nil {
-		return fmt.Errorf("A comment B: %w", err)
+		return fmt.Errorf("a comment b: %w", err)
 	}
 
 	// A <-> B follows so both edges need to disappear.
 	if err := q.FollowUser(ctx, db.FollowUserParams{FollowerID: userA.ID, FolloweeID: userB.ID}); err != nil {
-		return fmt.Errorf("A follow B: %w", err)
+		return fmt.Errorf("a follow b: %w", err)
 	}
 	if err := q.FollowUser(ctx, db.FollowUserParams{FollowerID: userB.ID, FolloweeID: userA.ID}); err != nil {
-		return fmt.Errorf("B follow A: %w", err)
+		return fmt.Errorf("b follow a: %w", err)
 	}
 
 	// ----- Sanity check pre-state -----

@@ -33,12 +33,19 @@
       layout: "BaseLayout"
     });
     // Interactive login: Zitadel OIDC Authorization Code + PKCE (S256,
-    // public client, no client secret).
-    window.ui.initOAuth({
-      clientId: "400880216702054403",
-      usePkceWithAuthorizationCodeGrant: true,
-      scopes: "openid profile email urn:zitadel:iam:org:project:id:392147270604222467:aud",
-    });
+    // public client, no client secret). The client ID is supplied by the
+    // gateway (ZITADEL_SPA_CLIENT_ID), never hardcoded per environment.
+    fetch("/api/docs/config.json")
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (cfg) {
+        if (!cfg.oauth_client_id) return;
+        window.ui.initOAuth({
+          clientId: cfg.oauth_client_id,
+          usePkceWithAuthorizationCodeGrant: true,
+          scopes: "openid profile email",
+        });
+      })
+      .catch(function () { /* Swagger remains usable without interactive login. */ });
   };
 </script>
 </body>

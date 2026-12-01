@@ -4,9 +4,10 @@
 // / shared.EnqueueCleanupObjects / shared.EnqueueCleanupVideo.
 //
 // Usage (from host):
-//   go run ./scripts/smoketest/phase5_enqueue -op transcode -videoID <uuid>
-//   go run ./scripts/smoketest/phase5_enqueue -op cleanup-objects -keys k1,k2
-//   go run ./scripts/smoketest/phase5_enqueue -op cleanup-video -videoID <uuid>
+//
+//	go run ./scripts/smoketest/phase5_enqueue -op transcode -videoID <uuid>
+//	go run ./scripts/smoketest/phase5_enqueue -op cleanup-objects -keys k1,k2
+//	go run ./scripts/smoketest/phase5_enqueue -op cleanup-video -videoID <uuid>
 //
 // Reads REDIS_ADDR / REDIS_PASSWORD from env.
 package main

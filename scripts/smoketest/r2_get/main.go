@@ -3,7 +3,8 @@
 // generated files (e.g. master.m3u8) from the smoke test.
 //
 // Usage:
-//   go run ./scripts/smoketest/r2_get -key hls/user/vid/master.m3u8
+//
+//	go run ./scripts/smoketest/r2_get -key hls/user/vid/master.m3u8
 package main
 
 import (

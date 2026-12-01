@@ -5,7 +5,7 @@
 // go-playground/validator/v10 library. LLD section 12
 // (Fase 9) specified:
 //
-//   e.Validator = &RequestValidator{Validator: validator.New()}
+//	e.Validator = &RequestValidator{Validator: validator.New()}
 //
 // The validator is installed once in NewRouter (see
 // routes.go). Each handler that takes a JSON body calls
@@ -34,6 +34,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 
 	"github.com/go-playground/validator/v10"
 
@@ -60,7 +62,16 @@ type RequestValidator struct {
 // site stays consistent and a custom translator can
 // be added later without changing NewRouter.
 func NewRequestValidator() *RequestValidator {
-	return &RequestValidator{Validator: validator.New()}
+	v := validator.New()
+	v.RegisterTagNameFunc(func(field reflect.StructField) string {
+		jsonTag := field.Tag.Get("json")
+		name, _, _ := strings.Cut(jsonTag, ",")
+		if name == "" || name == "-" {
+			return field.Name
+		}
+		return name
+	})
+	return &RequestValidator{Validator: v}
 }
 
 // Validate satisfies echo.Validator. It returns nil
@@ -74,9 +85,9 @@ func NewRequestValidator() *RequestValidator {
 func (rv *RequestValidator) Validate(i interface{}) error {
 	if i == nil {
 		// Treat nil input as a caller bug. Echo
-// should never call Validate with nil (it
-// always passes the pointer returned by
-// c.Bind), so this branch is defence in depth.
+		// should never call Validate with nil (it
+		// always passes the pointer returned by
+		// c.Bind), so this branch is defence in depth.
 		return shared.NewAPIError(shared.CodeValidationError, "nil request body")
 	}
 	if err := rv.Validator.Struct(i); err != nil {
@@ -106,9 +117,9 @@ func translateValidationError(err error) error {
 	var ves validator.ValidationErrors
 	if !errors.As(err, &ves) {
 		// Unexpected error shape (validator internals
-// bug, or non-validation error wrapped).
-// Surface as INTERNAL so it shows up in
-// logs but does not pretend to be a 400.
+		// bug, or non-validation error wrapped).
+		// Surface as INTERNAL so it shows up in
+		// logs but does not pretend to be a 400.
 		return shared.NewAPIError(shared.CodeInternalError, "validator failed").
 			WithCause(err)
 	}
@@ -135,11 +146,11 @@ func translateValidationError(err error) error {
 // future request body uses nested validation.
 func fieldName(fe validator.FieldError) string {
 	// Prefer the namespace (the full struct path
-// including the field) for nested cases; for our
-// flat request structs both Field and Namespace
-// collapse to the same thing, but Namespace keeps
-// "Parent.Child" intact if a future struct adds
-// nesting.
+	// including the field) for nested cases; for our
+	// flat request structs both Field and Namespace
+	// collapse to the same thing, but Namespace keeps
+	// "Parent.Child" intact if a future struct adds
+	// nesting.
 	ns := fe.Namespace()
 	if i := lastIndex(ns, "."); i >= 0 {
 		return ns[i+1:]
@@ -168,6 +179,8 @@ func fieldMessage(fe validator.FieldError) string {
 		return fmt.Sprintf("%s must be at least %s", name, fe.Param())
 	case "max":
 		return fmt.Sprintf("%s must be at most %s", name, fe.Param())
+	case "gt":
+		return fmt.Sprintf("%s must be greater than %s", name, fe.Param())
 	case "oneof":
 		return fmt.Sprintf("%s must be one of: %s", name, fe.Param())
 	case "uuid":
@@ -182,8 +195,8 @@ func fieldMessage(fe validator.FieldError) string {
 // strings.LastIndex(s, ".").
 func lastIndex(s, sub string) int {
 	// Walk from the end so we find the rightmost
-// match (matters for nested struct paths like
-// "Foo.Bar.Baz" — we want "Baz").
+	// match (matters for nested struct paths like
+	// "Foo.Bar.Baz" — we want "Baz").
 	for i := len(s) - len(sub); i >= 0; i-- {
 		if s[i:i+len(sub)] == sub {
 			return i

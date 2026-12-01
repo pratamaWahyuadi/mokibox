@@ -13,6 +13,7 @@
 package shared
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -54,9 +55,9 @@ type R2Config struct {
 // to mock it can declare a small interface in their
 // own package.
 type R2Client struct {
-	client *s3.Client
+	client    *s3.Client
 	presigner *s3.PresignClient
-	bucket string
+	bucket    string
 }
 
 // NewR2Client builds an R2Client from a validated
@@ -147,6 +148,59 @@ func (c *R2Client) PresignPut(ctx context.Context, key, contentType string, expi
 	return req.URL, nil
 }
 
+// PresignPutSized is PresignPut with Content-Length included in the SigV4
+// signed headers. The client must upload exactly sizeBytes; an oversized or
+// short PUT is rejected by S3/RustFS before the object is stored. Confirm still
+// revalidates HeadObject as defense in depth.
+func (c *R2Client) PresignPutSized(ctx context.Context, key, contentType string, sizeBytes int64, expiry time.Duration) (string, error) {
+	if key == "" {
+		return "", fmt.Errorf("PresignPutSized: key is empty")
+	}
+	if sizeBytes <= 0 {
+		return "", fmt.Errorf("PresignPutSized: sizeBytes must be > 0")
+	}
+	if expiry <= 0 {
+		return "", fmt.Errorf("PresignPutSized: expiry must be > 0")
+	}
+	req, err := c.presigner.PresignPutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(c.bucket),
+		Key:           aws.String(key),
+		ContentType:   aws.String(contentType),
+		ContentLength: aws.Int64(sizeBytes),
+	}, s3.WithPresignExpires(expiry))
+	if err != nil {
+		return "", fmt.Errorf("PresignPutSized: presign: %w", err)
+	}
+	return req.URL, nil
+}
+
+// PutObject uploads a server-validated byte slice to R2 with a
+// fixed key. It is used after a presigned upload intent is
+// validated: the bytes are promoted to an immutable key that
+// the client never received a presigned URL for, so the
+// original upload URL cannot overwrite the active object.
+func (c *R2Client) PutObject(ctx context.Context, key, contentType string, body []byte) error {
+	if key == "" {
+		return fmt.Errorf("PutObject: key is empty")
+	}
+	if contentType == "" {
+		return fmt.Errorf("PutObject: contentType is empty")
+	}
+	if body == nil {
+		return fmt.Errorf("PutObject: body is nil")
+	}
+	_, err := c.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(c.bucket),
+		Key:         aws.String(key),
+		ContentType: aws.String(contentType),
+		Body:        bytes.NewReader(body),
+	})
+	if err != nil {
+		return fmt.Errorf("PutObject: upload: %w", err)
+	}
+	return nil
+}
+
 // PresignGet returns a presigned URL the client can use
 // to GET an object from R2. Used for thumbnails and
 // HLS .ts segments embedded in the rewritten playlist.
@@ -220,29 +274,36 @@ func (c *R2Client) DeleteObjects(ctx context.Context, keys []string) error {
 	if len(objects) == 0 {
 		return nil
 	}
-	out, err := c.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
-		Bucket: aws.String(c.bucket),
-		Delete: &s3types.Delete{
-			Objects: objects,
-			Quiet:   aws.Bool(false),
-		},
-	})
-	if err != nil {
-		return mapR2Error("DeleteObjects", "", err)
-	}
-	// SDK returns per-key errors in out.Errors. We only
-	// fail the whole call when at least one entry is a
-	// real error (i.e. not a NotFound). Anything else
-	// (a transient S3 error on a single key) is
-	// surfaced as a wrapped error so the caller can
-	// log and retry without losing the other keys.
-	for _, e := range out.Errors {
-		if isNotFoundErr(aws.ToString(e.Code)) {
+	const maxBatch = 1000 // S3 DeleteObjects hard limit per request.
+	var firstErr error
+	for start := 0; start < len(objects); start += maxBatch {
+		end := min(start+maxBatch, len(objects))
+		out, err := c.client.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+			Bucket: aws.String(c.bucket),
+			Delete: &s3types.Delete{
+				Objects: objects[start:end],
+				Quiet:   aws.Bool(false),
+			},
+		})
+		if err != nil {
+			if firstErr == nil {
+				firstErr = mapR2Error("DeleteObjects", "", err)
+			}
 			continue
 		}
-		return fmt.Errorf("DeleteObjects: %s: %s", aws.ToString(e.Key), aws.ToString(e.Message))
+		// Missing keys are idempotent. Preserve the first real per-key error,
+		// but still attempt every remaining batch so a large cleanup makes as
+		// much progress as possible before the caller retries it.
+		for _, e := range out.Errors {
+			if isNotFoundErr(aws.ToString(e.Code)) {
+				continue
+			}
+			if firstErr == nil {
+				firstErr = fmt.Errorf("DeleteObjects: %s: %s", aws.ToString(e.Key), aws.ToString(e.Message))
+			}
+		}
 	}
-	return nil
+	return firstErr
 }
 
 // ListObjectsByPrefix returns every object key under the
@@ -320,6 +381,7 @@ func (c *R2Client) ListObjectsByPrefix(ctx context.Context, prefix string, maxKe
 //   - prefix MUST contain at least one non-slash
 //     character (so "" is impossible even if a caller
 //     concatenates badly).
+//
 // These three checks make bucket-wipe impossible
 // from this helper regardless of what the caller
 // passes.
