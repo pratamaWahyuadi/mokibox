@@ -1,0 +1,5890 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "MokiBox API",
+    "description": "Backend video-sharing MVP (TikTok-clone), served by api-gateway. All endpoints below are proxied by Nginx (port 80/443) under /api/. Responses use the shared envelope: {\"data\": <resource>} for single resources, {\"data\": [...], \"pagination\": {\"next_cursor\": ...|null}} for lists, and {\"error\": {\"code\", \"message\", \"details?\"}} for errors. Errors collapse unauthorized reads to 404 (anti-enumeration); see shared/errors.go for the stable code list.",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "API root. Behind the Nginx edge (default in production); paths below are absolute (they start with /api/)."
+    }
+  ],
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Public liveness probe."
+    },
+    {
+      "name": "Docs",
+      "description": "OpenAPI spec + Swagger UI index (no auth)."
+    },
+    {
+      "name": "Webhook",
+      "description": "Zitadel Actions V2 webhook (HMAC-verified, no JWT)."
+    },
+    {
+      "name": "Users",
+      "description": "User profiles, follow graph, account deletion."
+    },
+    {
+      "name": "Avatar",
+      "description": "R2 avatar upload-intent / confirm flow."
+    },
+    {
+      "name": "Videos",
+      "description": "Video upload pipeline (intent/confirm), feed, detail, status, playlist, delete."
+    },
+    {
+      "name": "Search",
+      "description": "Search users and videos."
+    },
+    {
+      "name": "Social",
+      "description": "Like, view tracking, comments, replies."
+    },
+    {
+      "name": "Notifications",
+      "description": "Notification inbox."
+    },
+    {
+      "name": "Account",
+      "description": "Self-service account deletion."
+    },
+    {
+      "name": "Direct Messages",
+      "description": "Legacy E2EE DM relay (disabled in the composed stack; Tuwunel is the chat service). Opaque ciphertext only; the server never decrypts messages."
+    },
+    {
+      "name": "Live",
+      "description": "Live streaming via MediaMTX (enabled by LIVE_ENABLED). RTMP publish is authenticated; list/detail/playback are public."
+    }
+  ],
+  "security": [
+    {
+      "zitadelOAuth": [
+        "openid",
+        "profile",
+        "email",
+        "urn:zitadel:iam:org:project:id:392147270604222467:aud"
+      ]
+    }
+  ],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "operationId": "healthz",
+        "summary": "Public liveness probe — always 200 while the gateway process is alive.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Validation"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/docs/swagger.json": {
+      "get": {
+        "tags": [
+          "Docs"
+        ],
+        "operationId": "getSwaggerSpec",
+        "summary": "Serve the raw OpenAPI 3.0 document (this file).",
+        "responses": {
+          "200": {
+            "description": "OpenAPI document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocsSwaggerSpec"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Validation"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/docs": {
+      "get": {
+        "tags": [
+          "Docs"
+        ],
+        "operationId": "swaggerIndex",
+        "summary": "Minimal Swagger UI page (loaded from CDN) rendering the spec at /api/docs/swagger.json. Also served as /api/docs/ (trailing-slash alias).",
+        "responses": {
+          "200": {
+            "description": "HTML page",
+            "content": {
+              "text/html; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Validation"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/webhooks/zitadel": {
+      "post": {
+        "tags": [
+          "Webhook"
+        ],
+        "operationId": "zitadelWebhook",
+        "summary": "Actions V2 webhook from Zitadel (user.deactivated, user.removed). Signature-verified; no JWT.",
+        "description": "Verified via the ZITADEL-Signature header: HMAC-SHA256 over `<unix-seconds>.<raw_body>` — the signature input is the Unix timestamp in decimal + \".\" + the exact raw request body (zitadel-go actions.computeSignature: mac.Write(fmt.Sprintf(\"%d\", t.Unix())); mac.Write([]byte(\".\")); mac.Write(payload)), keyed with the HMAC signing key. Header format `t=<unix-seconds>,v1=<hex>` (dual-header fallback), 300s timestamp tolerance. Rate limited: 0.5/s (30/min), burst 30, per client IP. Any other event_type -> 400 WEBHOOK_EVENT_UNSUPPORTED. Successful 200 responses contain {\"status\":\"processed\"} inside the shared envelope's data field — there is NO `event` field on the 200 body.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ZitadelSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Actions V2 event payload (case-sensitive field names).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ACK: {\"data\":{\"status\":\"processed\"}}. Also 200 when the affected user has no local row yet (nothing to do; Zitadel stops retrying).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookAck"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad payload shape or unsupported event_type (WEBHOOK_EVENT_UNSUPPORTED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401 WEBHOOK_INVALID_SIGNATURE — signature missing, mismatched, or stale.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/users/me": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "getMe",
+        "summary": "Get the authenticated user's profile.",
+        "responses": {
+          "200": {
+            "description": "Current user's profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "updateMe",
+        "summary": "Partially update the authenticated user's profile (display_name, bio, avatar_url, is_private).",
+        "description": "All fields optional; omitted fields are left unchanged (COALESCE semantics). Passing back one of the user's own presigned R2 avatar URLs keeps the avatar — otherwise use avatar upload-intent/confirm. Rejected for other users' URLs.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Account"
+        ],
+        "operationId": "deleteMe",
+        "summary": "Delete the authenticated user's account (self-service tombstone; 204 on success).",
+        "description": "Soft delete: users row tombstoned (is_active=false, deleted_at set, username rewritten to deleted_<id>), counter corrections applied, videos/likes/comments/follows/notifications deleted, R2 objects scheduled for cleanup via the cleanup:objects queue task.",
+        "responses": {
+          "204": {
+            "description": "Account deleted (no body)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/users/me/username": {
+      "put": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "updateMyUsername",
+        "summary": "Change the authenticated user's own username (max once per 7 days).",
+        "description": "Validates 3-30 chars of lowercase a-z/0-9/dot/underscore, no leading/trailing/consecutive dots, not a reserved word, no deleted_ prefix. Case-insensitive unique. Cooldown enforced atomically against database time; a change consumes the cooldown only on success. Old username becomes freely claimable (no history table). Notification payloads keep historical username snapshots (no rewrite).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeUsernameRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated self profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SelfUserProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error (bad charset, reserved word, deleted_ prefix, same as current username)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "User not found or inactive",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "USERNAME_TAKEN: username already used (case-insensitive)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "USERNAME_CHANGE_COOLDOWN: changed within the last 7 days; Retry-After header (seconds) and next_change_at detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "security": [
+          {
+            "zitadelOAuth": []
+          }
+        ]
+      }
+    },
+    "/api/users/{id}": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "getUserProfile",
+        "summary": "Get the public profile of a user plus follow-graph stats.",
+        "description": "Inactive or missing users return 404 (anti-enumeration). Private accounts: only the owner or followers see the full profile; others get 404.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Profile + stats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserProfileWithStats"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/videos": {
+      "get": {
+        "tags": [
+          "Users"
+        ],
+        "operationId": "getUserVideos",
+        "summary": "List videos owned by a user (cursor paginated).",
+        "description": "Owner sees all statuses except DELETED; non-owners see READY videos only (private accounts: followers only, otherwise 404).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [UserVideoItem], pagination.next_cursor null on last page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserVideosPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/users/me/avatar/upload-intent": {
+      "post": {
+        "tags": [
+          "Avatar"
+        ],
+        "operationId": "avatarUploadIntent",
+        "summary": "Start an avatar upload: returns a presigned PUT URL for the raw file (JPEG/PNG/WebP, ≤5 MiB).",
+        "description": "The file is uploaded directly to Cloudflare R2 — NOT through this gateway (no body limit here). Existing intent for this user is replaced; previous key scheduled for cleanup. upload_url expires after the presign TTL (default 15 min). Rejects anything that is not a real JPEG/PNG/WebP image at confirm time.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarUploadIntentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New upload intent created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarUploadIntentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (invalid JSON / body shape) or 400 for unsupported content_type (must be image/jpeg, image/png, or image/webp)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/users/me/avatar/confirm": {
+      "post": {
+        "tags": [
+          "Avatar"
+        ],
+        "operationId": "avatarConfirmUpload",
+        "summary": "Confirm the avatar upload: validates the object (present, ≤5 MiB, real JPEG/PNG/WebP bytes) and activates avatar_key.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvatarConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Avatar confirmed; avatar_url is now active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarConfirmResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "AVATAR_UPLOAD_CONFLICT (intent expired/replaced), UPLOAD_MISSING (object not in R2), or UPLOAD_SIZE_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/follow": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "followUser",
+        "summary": "Follow a user (idempotent — ON CONFLICT DO NOTHING; existing row untouched).",
+        "description": "Self-follow -> 400 SELF_FOLLOW_NOT_ALLOWED (explicit denial, not anti-enumeration). Inactive target -> 404. A best-effort `follow` notification is inserted for the target (failure does not undo the follow).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Follow established (or already existed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400 — SELF_FOLLOW_NOT_ALLOWED or VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "unfollowUser",
+        "summary": "Unfollow a user (idempotent — silently no-ops on missing rows).",
+        "description": "Wire response always reports is_following=false, created_at=\"\" (no row to timestamp).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unfollow applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/followers": {
+      "get": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "listFollowers",
+        "summary": "List followers of a user (cursor paginated).",
+        "description": "Private accounts: visible to followers only; everyone else gets 404 (anti-enumeration). Owner always sees the own list.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [FollowListItem] ({user: UserSummary, created_at})",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowListPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/following": {
+      "get": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "listFollowing",
+        "summary": "List users followed by a user (cursor paginated).",
+        "description": "Same visibility rule as followers (private accounts: followers only, otherwise 404).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [FollowListItem] ({user: UserSummary, created_at})",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowListPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/videos/upload-intent": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "videoUploadIntent",
+        "summary": "Start a video upload: returns a presigned PUT URL for the raw file (uploaded directly to R2).",
+        "description": "Title required (1–200 visible chars after trim; whitespace-only rejected). Description optional (max 5000 chars). Reuses the user's PENDING_UPLOAD row when one exists (r2_key rotated, previous key scheduled for cleanup). 201 on create, 200 on reuse. Client must PUT with Content-Type: application/octet-stream. Size 1 KiB–200 MiB (validated at confirm).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadIntentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "New upload intent created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadIntentResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Pending row reused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadIntentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/videos/confirm": {
+      "post": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "videoConfirm",
+        "summary": "Confirm the uploaded video: flips PENDING_UPLOAD → PROCESSING and enqueues the transcode job.",
+        "description": "video_id and r2_key must both match the row. R2 object checked at confirm (HeadObject + size 1 KiB–200 MiB + owner match): missing -> 409 UPLOAD_MISSING (row stays PENDING_UPLOAD); out-of-range -> 400 UPLOAD_SIZE_INVALID (invalid object scheduled for cleanup, row stays PENDING_UPLOAD); concurrent mutation -> 409 VIDEO_STATUS_CONFLICT. Asynq retries: 1 queue-level retry (MaxRetry(1)); worker re-enqueues up to 3 application-level retries with ProcessIn(30s * retry_count).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Video confirmed; status=PROCESSING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (malformed body / bad video_id) or UPLOAD_SIZE_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "404 NOT_FOUND — video missing, or non-owner (anti-enumeration)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "409 — VIDEO_STATUS_CONFLICT or UPLOAD_MISSING",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/feed/home": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getHomeFeed",
+        "summary": "Home feed: READY videos from active owners — public accounts plus accounts the viewer follows. The viewer's own videos are excluded.",
+        "description": "Pagination over (created_at DESC, id DESC); cursor is base64url of `<RFC3339Nano>|<uuid>`; a next_cursor is emitted only on full pages.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [VideoObject]",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/search": {
+      "get": {
+        "tags": [
+          "Search"
+        ],
+        "operationId": "search",
+        "summary": "Search users and/or videos (case-insensitive ILIKE on username/title/description; underscore/wildcard chars escaped).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SearchQ"
+          },
+          {
+            "$ref": "#/components/parameters/SearchType"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/SearchCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Search response (custom envelope; data.users and data.videos are independently cursored)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getVideoDetail",
+        "summary": "Full VideoObject for a video.",
+        "description": "Owner: any status. Non-owner: status must be READY, owner active, and — when the owner is private — the viewer must follow them. All failures collapse to 404 (anti-enumeration).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Video object",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "deleteVideo",
+        "summary": "Owner-only delete: tombstone (status=DELETED + deleted_at) and enqueue cleanup:video after 24h; 204 on success.",
+        "description": "Idempotent: already-deleted videos return 204; a non-owner or missing video returns 404 (anti-enumeration).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Video tombstoned; cleanup:video enqueued for after the 24h grace."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/status": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getVideoStatus",
+        "summary": "Processing status of a video — OWNER ONLY.",
+        "description": "duration_seconds is null until the transcode completes. Non-owner or missing -> 404.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Status envelope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/playlist.m3u8": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getPlaylist",
+        "summary": "Signed HLS playlist for a READY video (raw application/vnd.apple.mpegurl, not the JSON envelope).",
+        "description": "Master playlist by default; pass ?variant=480p or ?variant=720p for the variant playlist whose .ts segment URLs are presigned R2 GETs. Auth: Bearer JWT OR anonymous ?token=<media token> (same handler verifies either; token path skips visibility checks). 404 if status != READY (anti-enumeration; playlist mode has no owner bypass — private owners use the ?token= path).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          },
+          {
+            "$ref": "#/components/parameters/Variant"
+          },
+          {
+            "$ref": "#/components/parameters/MediaToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "HLS playlist (master or variant)",
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "400 VALIDATION_ERROR — unsupported variant (must be 480p or 720p)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "401 — missing/invalid Bearer token AND no valid ?token= media token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/like": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "likeVideo",
+        "summary": "Like a video (idempotent — re-like is a no-op returning current counter).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Like state + counter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikeObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "unlikeVideo",
+        "summary": "Unlike a video (idempotent — no notification on unlike).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Like state (liked=false) + counter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LikeObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/view": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "trackView",
+        "summary": "Track one view (no per-user dedup — every POST counts).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Updated views counter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewObject"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/comments": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "createComment",
+        "summary": "Create a top-level comment (max 1000 visible chars). 201 Created; video comments_count incremented in the same tx; notification to the owner (skipped on self-comment).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentRequestBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created comment (parent_id=null)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "listComments",
+        "summary": "List comments of a video (created_at DESC, id DESC; cursor paginated).",
+        "description": "Same visibility rule as /api/videos/{id} — a private video's comments never leak; non-READY videos return 404 for non-owners.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [CommentObject]",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/comments/{id}": {
+      "delete": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "deleteComment",
+        "summary": "Delete a comment and its whole reply subtree (owner only; 204 on success).",
+        "description": "Deletion is atomic: subtree size counted first, rows deleted, video comments_count decremented by the subtree size — all in one tx. Non-owner or missing -> 404 (anti-enumeration).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CommentId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Comment + replies deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/comments/{id}/reply": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "replyToComment",
+        "summary": "Reply to a comment — the new CommentObject carries parent_id set.",
+        "description": "Notification fan-out (deduped): video owner + parent comment author each get a type=comment notification, skipping the actor and any recipient already notified.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CommentId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommentRequestBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Reply created (parent_id set)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "operationId": "listNotifications",
+        "summary": "List notifications of the authenticated user (newest first; cursor paginated).",
+        "description": "payload is opaque producer-defined JSON, forwarded verbatim (follow: {username}; like: {username, video_id}; comment: {username, video_id, comment_id}).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [NotificationObject]",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/notifications/read-all": {
+      "put": {
+        "tags": [
+          "Notifications"
+        ],
+        "operationId": "markNotificationsRead",
+        "summary": "Mark every unread notification as read.",
+        "description": "Idempotent; updated_count is 0 when the inbox was already fully read.",
+        "responses": {
+          "200": {
+            "description": "Number of rows flipped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkAllReadResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/marketplace/categories": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceCategories",
+        "summary": "List the fixed marketplace category set.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceCategoryListData"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/marketplace/listings": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceCreateListing",
+        "summary": "Create an active listing (seller = caller).",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceCreateRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceBrowse",
+        "summary": "Browse/search/filter active listings (keyset paginated).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "min_price_idr",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "max_price_idr",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "latitude",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "longitude",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "radius_km",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceGetListing",
+        "summary": "Read a public active/sold listing or own archived listing.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceUpdateListing",
+        "summary": "Replace editable fields (seller only).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceCreateRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceDeleteListing",
+        "summary": "Archive own listing (idempotent).",
+        "responses": {
+          "204": {
+            "description": "Archived"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/status": {
+      "patch": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceUpdateStatus",
+        "summary": "Set listing status active/sold/archived (seller only).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceStatusRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplace/me/listings": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceMyListings",
+        "summary": "List the caller's active/sold/archived listings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/users/{seller_user_id}/listings": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceSellerListings",
+        "summary": "List a seller's public active listings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "seller_user_id",
+            "in": "path",
+            "required": true,
+            "description": "Seller user UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/images/upload-intent": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceImageIntent",
+        "summary": "Create an owner-scoped photo upload intent (presigned PUT).",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceImageIntentData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceImageIntentRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplace/listings/{id}/images/{image_id}/confirm": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceImageConfirm",
+        "summary": "Validate uploaded bytes and publish the photo.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MarketplaceImage"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "description": "Image UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/images/{image_id}": {
+      "delete": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceImageDelete",
+        "summary": "Remove own photo and enqueue R2 cleanup.",
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "description": "Image UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/images/{image_id}/cover": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceImageCover",
+        "summary": "Set a photo as the listing cover.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "image_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "is_cover": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "image_id",
+                        "is_cover"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "description": "Image UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/favorite": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceFavorite",
+        "summary": "Save an active listing (idempotent).",
+        "responses": {
+          "200": {
+            "description": "Favorited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "favorited": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "favorited"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceUnfavorite",
+        "summary": "Unsave a listing (idempotent).",
+        "responses": {
+          "204": {
+            "description": "Unfavorited"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/me/favorites": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceMyFavorites",
+        "summary": "List the caller's saved active listings.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceListingPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/listings/{id}/report": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceReport",
+        "summary": "Record one report per caller/listing.",
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reported": {
+                          "type": "boolean"
+                        },
+                        "created": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "reported"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "reported": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "reported"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceReportRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/marketplace/listings/{id}/contact": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceContact",
+        "summary": "Create/reuse/renew a buyer-to-seller DM permission grant.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceContactData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited / quota exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceContactRevoke",
+        "summary": "Revoke own contact grant; purge pair inbox if no other authorization remains.",
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          },
+          "200": {
+            "description": "Grant revoked; the response reports whether an active grant was removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "listing_id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "revoked": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "listing_id",
+                        "revoked"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not a participant of this contact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Listing UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "buyer_id",
+            "in": "query",
+            "required": false,
+            "description": "Seller-only: revoke the grant for this buyer instead of the caller.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/moderation/reports": {
+      "get": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceListReports",
+        "summary": "List reports for moderation (moderator only).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceReportPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/marketplace/moderation/reports/{id}/review": {
+      "post": {
+        "tags": [
+          "Marketplace"
+        ],
+        "operationId": "marketplaceReviewReport",
+        "summary": "Review a report (moderator only).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MarketplaceReport"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Report UUID",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarketplaceReviewRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/dm/device": {
+      "post": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "registerDMDevice",
+        "summary": "Register or rotate the caller's E2EE DM device.",
+        "description": "Requires DM_E2EE_ENABLED=true. device_id and identity keys are public key material; private keys are never sent. Re-registering with a new device_id replaces the old device and invalidates its one-time keys.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DMRegisterDeviceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Device registered or replaced",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMRegisterDeviceResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Stale device or conflicting registration (DM_DEVICE_STALE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/device/one-time-keys": {
+      "post": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "uploadDMOneTimeKeys",
+        "summary": "Upload one-time keys (and optional fallback key) for the registered device.",
+        "description": "Requires DM_E2EE_ENABLED=true. Keys are stored as public material only and consumed one at a time when another user fetches a key bundle.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DMUploadKeysRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upload result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMUploadKeysResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Stale device or duplicate key id (DM_DEVICE_STALE / DM_KEY_UNAVAILABLE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/users/{id}/key-bundle": {
+      "get": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "getDMKeyBundle",
+        "summary": "Fetch a recipient's public key bundle.",
+        "description": "Requires DM_E2EE_ENABLED=true. Mutual followers may fetch the bundle unless either user blocked the other. A one-time key is only consumed when include_one_time_key=true.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": true,
+            "description": "Caller's registered DM device UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "include_one_time_key",
+            "in": "query",
+            "required": false,
+            "description": "Consume and return one one-time key. Default false.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public key bundle",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMKeyBundle"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Caller is not a mutual follower, or either user blocked the other.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Caller device is stale (DM_DEVICE_STALE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/messages": {
+      "post": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "sendDMMessage",
+        "summary": "Send an opaque ciphertext message to another device.",
+        "description": "Requires DM_E2EE_ENABLED=true. Only olm protocol version 1 is accepted. The relay stores ciphertext only and expires messages after DM_INBOX_TTL (168h).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DMSendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Message stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMSendResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Idempotent replay of an existing client_message_id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMSendResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Recipient is not authorized for this caller (not a mutual follower, or either user blocked the other).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale device or idempotency conflict (DM_DEVICE_STALE / DM_IDEMPOTENCY_CONFLICT).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/inbox": {
+      "get": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "pollDMInbox",
+        "summary": "Poll pending ciphertext messages for the registered device.",
+        "description": "Requires DM_E2EE_ENABLED=true. Returned messages are not marked delivered; call POST /api/dm/inbox/{message_id}/ack after the client has stored them.",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": true,
+            "description": "Registered DM device UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": true,
+            "description": "Exclusive sequence cursor (non-negative integer); use 0 for the first poll and next_after for subsequent polls.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size (1–100). Default 100.",
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pending messages",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMPollResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "409": {
+            "description": "Stale device (DM_DEVICE_STALE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/inbox/{message_id}/ack": {
+      "post": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "acknowledgeDMInboxMessage",
+        "summary": "Acknowledge a delivered ciphertext message.",
+        "description": "Requires DM_E2EE_ENABLED=true. Idempotent: repeated acks return 204. The device must match the message recipient device.",
+        "parameters": [
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "description": "DM message UUID.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DMAckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Acknowledged (also returned for repeated acks)"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "Stale device (DM_DEVICE_STALE).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/dm/blocks/{id}": {
+      "post": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "blockDMUser",
+        "summary": "Block another user from DMs.",
+        "description": "Requires DM_E2EE_ENABLED=true. The block is symmetric: neither user can fetch a key bundle or send messages to the other. Existing ciphertext and idempotency state for the pair is purged. Blocking does not unfollow either user.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User blocked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMBlockResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Direct Messages"
+        ],
+        "operationId": "unblockDMUser",
+        "summary": "Remove a DM block.",
+        "description": "Requires DM_E2EE_ENABLED=true. Only the caller's own block is removed; mutual follow still governs whether DMs are allowed afterwards.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Block removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DMBlockResponse"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/live/streams": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "createLiveStream",
+        "summary": "Create a stream and mint its path-bound publish token.",
+        "description": "Requires LIVE_ENABLED=true and a JWT. Publish to rtmp_url with ?token=<publish_token>. The token cannot be used for another path and expires at token_expires_at.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Stream created; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveCreateData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "listLiveStreams",
+        "summary": "List recently created, not-ended streams with current MediaMTX liveness.",
+        "description": "Public. If the MediaMTX control API is unavailable, the list remains available with is_live=false. Ended streams can be replayed via https://live.mokibox.my.id/playback/list?path=<path> and /playback/get (MP4, retained 24h).",
+        "security": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "include_ended",
+            "in": "query",
+            "required": false,
+            "description": "Set true to include ended streams for replay/VOD. Default false returns only not-ended streams.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream list; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveListData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}": {
+      "get": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "getLiveStream",
+        "summary": "Read one stream and its playback URLs.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Object with a stream property containing LiveStream.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "stream": {
+                          "$ref": "#/components/schemas/LiveStream"
+                        }
+                      },
+                      "required": [
+                        "stream"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/stop": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "stopLiveStream",
+        "summary": "End a stream and disconnect its active publisher.",
+        "description": "Owner only and idempotent. Retrying an already-ended stream repeats the MediaMTX disconnect check. A 503 LIVE_STOP_INCOMPLETE means the DB is ended but the publisher disconnect failed; retry this endpoint.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream ended; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveStopData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "LIVE_STOP_INCOMPLETE; safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/live/mediamtx/auth": {
+      "post": {
+        "tags": [
+          "Live"
+        ],
+        "operationId": "mediaMTXAuth",
+        "summary": "Internal MediaMTX authentication callback.",
+        "description": "Not part of the public client API. Nginx returns 403 for this exact path; MediaMTX calls it over the internal Docker network with the configured secret.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "secret",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveMediaMTXAuthRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Action allowed."
+          },
+          "400": {
+            "description": "Malformed callback body."
+          },
+          "401": {
+            "description": "Wrong callback secret."
+          },
+          "403": {
+            "description": "Action, path, or publish token denied."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "Zitadel JWT (OIDC access token)",
+        "description": "Zitadel access token, verified by api-gateway/middleware.Authenticate (OIDC discovery + JWKS against ZITADEL_ISSUER_URL, audience ZITADEL_API_CLIENT_ID). The gateway resolves the local user row by id. Global security alternative for all non-public endpoints."
+      },
+      "zitadelOAuth": {
+        "type": "oauth2",
+        "description": "Login interaktif lewat tombol Authorize: Zitadel OIDC Authorization Code + PKCE (tanpa client secret).",
+        "flows": {
+          "authorizationCode": {
+            "authorizationUrl": "https://auth.mokibox.my.id/oauth/v2/authorize",
+            "tokenUrl": "https://auth.mokibox.my.id/oauth/v2/token",
+            "scopes": {
+              "openid": "OIDC",
+              "profile": "Profil",
+              "email": "Email"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "UserId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Target user UUID (uuid.Parse on the server).",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "VideoId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Video UUID.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "CommentId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Comment UUID.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Page size (1–50). Default 20.",
+        "schema": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "Opaque cursor from the previous response's pagination.next_cursor (base64url of `<RFC3339Nano>|<uuid>`). Empty = first page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "SearchQ": {
+        "name": "q",
+        "in": "query",
+        "required": true,
+        "description": "Search text; trimmed; 1–100 visible characters (UTF-8 rune count); '%', '_' and '\\' are escaped for ILIKE. Underscore matches literal '_' exactly.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "SearchType": {
+        "name": "type",
+        "in": "query",
+        "required": false,
+        "description": "Which resource types to search. Default 'all'.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "all",
+            "users",
+            "videos"
+          ],
+          "default": "all"
+        }
+      },
+      "SearchCursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "Offset cursor: base64url of `offset:<n>` (n is a non-negative integer ≤ 100000). Absent/empty = offset 0.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Variant": {
+        "name": "variant",
+        "in": "query",
+        "required": false,
+        "description": "Variant playlist requested from the master playlist. Omit for the master. Note: strings are compared with < on the response side; the allow-list is {\"480p\", \"720p\"}.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "480p",
+            "720p"
+          ]
+        }
+      },
+      "MediaToken": {
+        "name": "token",
+        "in": "query",
+        "required": false,
+        "description": "Media token minted by the API (shared.NewMediaToken over video_id). Required for anonymous access — without an Authorization header the endpoint returns 401. Valid for the configured MediaTokenTTL.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "ZitadelSignature": {
+        "name": "ZITADEL-Signature",
+        "in": "header",
+        "required": true,
+        "description": "Actions V2 signature header: format `t=<unix-seconds>,v1=<hex-hmac>` over the raw request body (HMAC-SHA256 with the ZITADEL_TARGET_SIGNING_KEY). Also accepts dual-header form.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "LiveStreamId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "Live stream UUID.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "schemas": {
+      "HealthStatus": {
+        "type": "object",
+        "description": "GET /healthz response (handlers.HealthHandler). Trivial by design — Docker healthcheck is the liveness authority.",
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "ok"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "DocsSwaggerSpec": {
+        "type": "object",
+        "description": "The raw OpenAPI 3.0.3 document served by GET /api/docs/swagger.json (this file, embedded via go:embed).",
+        "additionalProperties": true
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "The error envelope produced by shared.RespondError — the canonical {\"error\":{...}} shape used by every endpoint.",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Machine-readable code from shared/errors.go, e.g. VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, VIDEO_STATUS_CONFLICT, AVATAR_UPLOAD_CONFLICT, VIDEO_NOT_READY, UPLOAD_MISSING, UPLOAD_SIZE_INVALID, SELF_FOLLOW_NOT_ALLOWED, WEBHOOK_INVALID_SIGNATURE, WEBHOOK_EVENT_UNSUPPORTED, INTERNAL_ERROR, RATE_LIMITED.",
+                "example": "NOT_FOUND"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "message"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "UserProfile": {
+        "type": "object",
+        "description": "User profile — shared by GET/PUT /api/users/me and GET /api/users/{id} (userProfileResponse). avatar_url is a short-lived presigned R2 GET when the user has an R2-hosted avatar; null otherwise.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string",
+            "description": "Unique username — immutable."
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 100
+          },
+          "bio": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 500
+          },
+          "avatar_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_private": {
+            "type": "boolean"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "bio",
+          "avatar_url",
+          "is_private",
+          "is_active",
+          "created_at"
+        ]
+      },
+      "SelfUserProfile": {
+        "description": "Self user profile — returned by GET /api/users/me, PUT /api/users/me and PUT /api/users/me/username. Adds the self-only username_changed_at field on top of UserProfile (K11).",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "username_changed_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true,
+                "description": "Timestamp of the user's last username change (RFC3339). null = never changed; the first change is always allowed. Next change allowed at username_changed_at + 7 days."
+              }
+            }
+          }
+        ]
+      },
+      "ChangeUsernameRequest": {
+        "type": "object",
+        "description": "Body of PUT /api/users/me/username. 3-30 chars; lowercase a-z, 0-9, dot, underscore; no leading/trailing/consecutive dots; reserved words and the deleted_ prefix are rejected.",
+        "required": [
+          "username"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "username": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 30,
+            "description": "New username; normalized to lowercase before validation/storage."
+          }
+        }
+      },
+      "UserProfileWithStats": {
+        "type": "object",
+        "description": "UserProfile + follow-graph stats, returned by GET /api/users/{id}.",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UserProfile"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "is_following": {
+                "type": "boolean"
+              },
+              "follower_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "following_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "is_following",
+              "follower_count",
+              "following_count"
+            ]
+          }
+        ]
+      },
+      "UserSummary": {
+        "type": "object",
+        "description": "Narrow user reference embedded in VideoObject, CommentObject, follow lists, and search results. Deliberately excludes bio / is_active / created_at.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_private": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "avatar_url",
+          "is_private"
+        ]
+      },
+      "VideoStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING_UPLOAD",
+          "PROCESSING",
+          "READY",
+          "FAILED",
+          "DELETED"
+        ]
+      },
+      "VideoObject": {
+        "type": "object",
+        "description": "One video entry on feed / detail / search results (handlers/video_object.go). thumbnail_url is a presigned R2 GET (MediaTokenTTL window); hls_playlist_url points at the playlist endpoint with an embedded media token.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Populated after the transcode completes (status=READY)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/VideoStatus"
+          },
+          "retry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "likes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "views_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "comments_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "hls_playlist_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "liked_by_me": {
+            "type": "boolean"
+          },
+          "is_owner": {
+            "type": "boolean"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "title",
+          "description",
+          "duration_seconds",
+          "status",
+          "retry_count",
+          "likes_count",
+          "views_count",
+          "comments_count",
+          "created_at",
+          "thumbnail_url",
+          "hls_playlist_url",
+          "liked_by_me",
+          "is_owner",
+          "user"
+        ]
+      },
+      "UserVideoItem": {
+        "type": "object",
+        "description": "Subset of VideoObject returned by GET /api/users/{id}/videos (userVideoItem). LikedByMe and ThumbnailURL/HLSPlaylistURL are always null today — like state and presigning are not wired on this endpoint.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "nullable": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/VideoStatus"
+          },
+          "retry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "likes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "views_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "comments_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "thumbnail_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "hls_playlist_url": {
+            "type": "string",
+            "nullable": true
+          },
+          "liked_by_me": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "is_owner": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "title",
+          "description",
+          "duration_seconds",
+          "status",
+          "retry_count",
+          "likes_count",
+          "views_count",
+          "comments_count",
+          "created_at",
+          "thumbnail_url",
+          "hls_playlist_url",
+          "liked_by_me",
+          "is_owner"
+        ]
+      },
+      "CommentObject": {
+        "type": "object",
+        "description": "One comment (top-level or reply) on a video. parent_id is null for top-level comments.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "parent_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "content": {
+            "type": "string",
+            "description": "Visible length 1–1000 characters."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          }
+        },
+        "required": [
+          "id",
+          "video_id",
+          "user_id",
+          "parent_id",
+          "content",
+          "created_at",
+          "user"
+        ]
+      },
+      "LikeObject": {
+        "type": "object",
+        "description": "Response of the like / unlike endpoints (handlers/social.go).",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "liked": {
+            "type": "boolean"
+          },
+          "likes_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "video_id",
+          "liked",
+          "likes_count"
+        ]
+      },
+      "ViewObject": {
+        "type": "object",
+        "description": "Response of POST /api/videos/{id}/view.",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "views_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "video_id",
+          "views_count"
+        ]
+      },
+      "FollowObject": {
+        "type": "object",
+        "description": "Response of the follow / unfollow endpoints.",
+        "additionalProperties": false,
+        "properties": {
+          "follower_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "followee_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "is_following": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "ISO-8601; empty string on unfollow (no row to timestamp)."
+          }
+        },
+        "required": [
+          "follower_id",
+          "followee_id",
+          "is_following",
+          "created_at"
+        ]
+      },
+      "FollowListItem": {
+        "type": "object",
+        "description": "One entry in GET /api/users/{id}/followers and /following.",
+        "additionalProperties": false,
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/UserSummary"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "user",
+          "created_at"
+        ]
+      },
+      "NotificationObject": {
+        "type": "object",
+        "description": "One inbox notification.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "actor_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "follow",
+              "like",
+              "comment"
+            ]
+          },
+          "payload": {
+            "type": "object",
+            "description": "Opaque producer-defined JSON (string→string maps today: {username, video_id, comment_id}).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "is_read": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "actor_id",
+          "type",
+          "payload",
+          "is_read",
+          "created_at"
+        ]
+      },
+      "UploadIntentRequest": {
+        "type": "object",
+        "description": "Body of POST /api/videos/upload-intent. Title is required (1–200 visible chars after trim; whitespace-only rejected). Description is optional (max 5000 chars).",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "Required, non-whitespace after trim."
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "UploadIntentResponse": {
+        "type": "object",
+        "description": "Response of POST /api/videos/upload-intent (handlers/video.go uploadIntentResponse). Client PUTs the raw video to upload_url with Content-Type: application/octet-stream. upload_url expires after the presign TTL (default 15 min). Size 1 KiB–200 MiB (validated at confirm).",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "r2_key": {
+            "type": "string",
+            "description": "Canonical key uploads/<userID>/<videoID>/source.mp4 — pass to /api/videos/confirm."
+          },
+          "http_method": {
+            "type": "string",
+            "example": "PUT"
+          },
+          "upload_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "upload_headers": {
+            "type": "object",
+            "description": "Headers the client must send on the presigned PUT (e.g. Content-Type: application/octet-stream).",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "min_size_bytes": {
+            "type": "integer",
+            "example": 1024
+          },
+          "max_size_bytes": {
+            "type": "integer",
+            "example": 209715200
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "video_id",
+          "r2_key",
+          "http_method",
+          "upload_url",
+          "upload_headers",
+          "min_size_bytes",
+          "max_size_bytes",
+          "expires_at"
+        ]
+      },
+      "ConfirmRequest": {
+        "type": "object",
+        "description": "Body of POST /api/videos/confirm. video_id + r2_key must match the row.",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "r2_key": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "r2_key"
+        ]
+      },
+      "ConfirmResponse": {
+        "type": "object",
+        "description": "Response of POST /api/videos/confirm (handlers/video.go confirmResponse).",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "example": "PROCESSING"
+          },
+          "retry_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Always 0 on success (the confirm query resets it)."
+          }
+        },
+        "required": [
+          "video_id",
+          "status",
+          "retry_count"
+        ]
+      },
+      "UpdateMeRequest": {
+        "type": "object",
+        "description": "Body of PUT /api/users/me. Omitted/null fields are left unchanged.",
+        "additionalProperties": false,
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "bio": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "avatar_url": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Behaviour (per UpdateMe in handlers/user.go): if the value is the user's own presigned R2 avatar URL — https://<r2-host>/<bucket>/avatars/<userID>/<uuid>.<ext> with X-Amz-* query params (isPresignedAvatarURLForUser) — the request is IGNORED (field left unchanged). Any other non-null value is stored as the legacy avatar_url field and the user's previous R2 avatar key is scheduled for cleanup. Omitted/null: no change. New avatars should go through the avatar upload-intent/confirm flow."
+          },
+          "is_private": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AvatarUploadIntentRequest": {
+        "type": "object",
+        "description": "Body of POST /api/users/me/avatar/upload-intent.",
+        "additionalProperties": false,
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ],
+            "description": "Avatar format. Actual bytes are decoded and format-checked at confirm (dimensions not currently bounded)."
+          }
+        },
+        "required": [
+          "content_type"
+        ]
+      },
+      "AvatarUploadIntentResponse": {
+        "type": "object",
+        "description": "Response of POST /api/users/me/avatar/upload-intent (handlers/avatar.go).",
+        "additionalProperties": false,
+        "properties": {
+          "avatar_key": {
+            "type": "string",
+            "description": "Key of the form avatars/<userID>/<uuid>.<ext> — pass to /api/users/me/avatar/confirm."
+          },
+          "http_method": {
+            "type": "string",
+            "example": "PUT"
+          },
+          "upload_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "upload_headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "max_size_bytes": {
+            "type": "integer",
+            "example": 5242880,
+            "description": "5 MiB hard limit, validated at confirm."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "avatar_key",
+          "http_method",
+          "upload_url",
+          "upload_headers",
+          "max_size_bytes",
+          "expires_at"
+        ]
+      },
+      "AvatarConfirmRequest": {
+        "type": "object",
+        "description": "Body of POST /api/users/me/avatar/confirm.",
+        "additionalProperties": false,
+        "properties": {
+          "avatar_key": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "avatar_key"
+        ]
+      },
+      "AvatarConfirmResponse": {
+        "type": "object",
+        "description": "Response of POST /api/users/me/avatar/confirm.",
+        "additionalProperties": false,
+        "properties": {
+          "avatar_url": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "avatar_url"
+        ]
+      },
+      "CommentRequestBody": {
+        "type": "object",
+        "description": "Body of POST /api/videos/{id}/comments and POST /api/comments/{id}/reply. Content is trimmed and must be 1–1000 non-whitespace characters.",
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "content"
+        ]
+      },
+      "VideoStatusResponse": {
+        "type": "object",
+        "description": "Response of GET /api/videos/{id}/status — owner only.",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VideoStatus"
+          },
+          "retry_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "nullable": true,
+            "description": "Null until the transcode completes (status=READY)."
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "retry_count",
+          "duration_seconds"
+        ]
+      },
+      "MarkAllReadResponse": {
+        "type": "object",
+        "description": "Response of PUT /api/notifications/read-all.",
+        "additionalProperties": false,
+        "properties": {
+          "updated_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "updated_count"
+        ]
+      },
+      "SearchResponse": {
+        "type": "object",
+        "description": "Response of GET /api/search — NOTE: uses a custom envelope (searchEnvelope), not the standard shared envelope.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "users": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/UserSummary"
+                }
+              },
+              "videos": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VideoObject"
+                }
+              }
+            },
+            "required": [
+              "users",
+              "videos"
+            ]
+          },
+          "pagination": {
+            "type": "object",
+            "description": "users_next_cursor / videos_next_cursor are omitted when that result set is exhausted.",
+            "properties": {
+              "users_next_cursor": {
+                "type": "string",
+                "nullable": true
+              },
+              "videos_next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "WebhookPayload": {
+        "type": "object",
+        "description": "Actions V2 event payload (handlers/webhook.go zitadelActionV2Event). Field names are case-sensitive: aggregateID, event_type, etc.",
+        "additionalProperties": false,
+        "properties": {
+          "aggregateID": {
+            "type": "string",
+            "description": "For user.* events: the affected user (Zitadel subject)."
+          },
+          "aggregateType": {
+            "type": "string",
+            "example": "user"
+          },
+          "resourceOwner": {
+            "type": "string"
+          },
+          "instanceID": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "number",
+            "description": "Actions V2 sequence number (json.Number on the wire)."
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "user.deactivated",
+              "user.removed"
+            ],
+            "description": "Any other event_type -> 400 WEBHOOK_EVENT_UNSUPPORTED."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "userID": {
+            "type": "string",
+            "description": "The triggering actor id; fallback when aggregateID is absent."
+          },
+          "event_payload": {
+            "type": "object",
+            "nullable": true,
+            "description": "Present but currently unused by the handler."
+          }
+        },
+        "required": [
+          "aggregateID",
+          "aggregateType",
+          "resourceOwner",
+          "instanceID",
+          "version",
+          "sequence",
+          "event_type",
+          "created_at",
+          "userID",
+          "event_payload"
+        ]
+      },
+      "WebhookAck": {
+        "type": "object",
+        "description": "Webhook success ACK — verified against handlers/webhook.go: 200 body is exactly {\"data\":{\"status\":\"processed\"}}; there is no `event` field on the 200 response; 200 also when the target has no local row (nothing to do; Zitadel stops retrying).",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "processed"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "PageEnvelope": {
+        "type": "object",
+        "description": "shared.RespondList wire shape: {\"data\": [...], \"pagination\": {\"next_cursor\": \"<opaque>\"|null}}. next_cursor is null on the last page. Items are the endpoint's resource objects (see each path for the item schema).",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {}
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "UserVideosPage": {
+        "type": "object",
+        "description": "GET /api/users/{id}/videos — shared.RespondList shape: {\"data\": [UserVideoItem...], \"pagination\": {\"next_cursor\": \"<opaque>\"|null}}.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserVideoItem"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "FollowListPage": {
+        "type": "object",
+        "description": "GET /api/users/{id}/followers and GET /api/users/{id}/following — shared.RespondList shape: {\"data\": [FollowListItem...], \"pagination\": {\"next_cursor\": \"<opaque>\"|null}}.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FollowListItem"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "NotificationPage": {
+        "type": "object",
+        "description": "GET /api/notifications — shared.RespondList shape: {\"data\": [NotificationObject...], \"pagination\": {\"next_cursor\": \"<opaque>\"|null}}.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationObject"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "LiveStream": {
+        "type": "object",
+        "required": [
+          "id",
+          "host_user_id",
+          "path",
+          "title",
+          "status",
+          "created_at",
+          "is_live"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "host_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "path": {
+            "type": "string",
+            "description": "Unguessable MediaMTX path bound to the publish token."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 140
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "created",
+              "ended"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "username": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "is_live": {
+            "type": "boolean",
+            "description": "True only when MediaMTX reports this path ready (and the stream is not ended)."
+          },
+          "hls_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "webrtc_url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "replay_url": {
+            "type": "string",
+            "format": "uri",
+            "description": "MediaMTX recording list for this path; pick a start/duration span and request the MP4 from /playback/get."
+          }
+        }
+      },
+      "LiveCreateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 140,
+            "default": ""
+          }
+        }
+      },
+      "LiveCreateData": {
+        "type": "object",
+        "required": [
+          "stream",
+          "rtmp_url",
+          "publish_token",
+          "token_expires_at"
+        ],
+        "properties": {
+          "stream": {
+            "$ref": "#/components/schemas/LiveStream"
+          },
+          "rtmp_url": {
+            "type": "string",
+            "description": "RTMP URL without credentials; append ?token=<publish_token>."
+          },
+          "publish_token": {
+            "type": "string"
+          },
+          "token_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LiveListData": {
+        "type": "object",
+        "required": [
+          "streams"
+        ],
+        "properties": {
+          "streams": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveStream"
+            }
+          }
+        }
+      },
+      "LiveStopData": {
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "ended_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ended"
+            ]
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LiveMediaMTXAuthRequest": {
+        "type": "object",
+        "description": "MediaMTX callback payload. read is public; publish requires a known, not-ended path and a valid path-bound token.",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "publish",
+              "read",
+              "playback",
+              "api",
+              "metrics",
+              "pprof"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "Original protocol query string; token is also accepted here."
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "DMRegisterDeviceRequest": {
+        "type": "object",
+        "description": "POST /api/dm/device body. Only public key material is sent; private keys stay on the client.",
+        "required": [
+          "device_id",
+          "identity_curve25519",
+          "identity_ed25519"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "identity_curve25519": {
+            "type": "string",
+            "description": "standard Base64 (padding optional) X25519 identity public key."
+          },
+          "identity_ed25519": {
+            "type": "string",
+            "description": "standard Base64 (padding optional) Ed25519 identity public key."
+          }
+        }
+      },
+      "DMRegisterDeviceResponse": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "replaced_device"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "replaced_device": {
+            "type": "boolean",
+            "description": "True when a previous device was replaced by this registration."
+          }
+        }
+      },
+      "DMBlockResponse": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "blocked"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "blocked": {
+            "type": "boolean",
+            "description": "False after a successful unblock."
+          }
+        }
+      },
+      "DMOneTimeKey": {
+        "type": "object",
+        "description": "standard Base64 (padding optional) public one-time key material with its Ed25519 signature.",
+        "required": [
+          "key_id",
+          "public_key",
+          "signature"
+        ],
+        "properties": {
+          "key_id": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "signature": {
+            "type": "string"
+          }
+        }
+      },
+      "DMUploadKeysRequest": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "keys"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DMOneTimeKey"
+            }
+          },
+          "fallback_key": {
+            "$ref": "#/components/schemas/DMOneTimeKey"
+          }
+        }
+      },
+      "DMUploadKeysResponse": {
+        "type": "object",
+        "required": [
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DMKeyBundle": {
+        "type": "object",
+        "description": "Recipient's public key bundle. one_time_key is consumed when present; fallback_key is only present when the recipient uploaded one.",
+        "required": [
+          "user_id",
+          "device_id",
+          "identity_curve25519",
+          "identity_ed25519",
+          "one_time_key",
+          "fallback_key"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "identity_curve25519": {
+            "type": "string"
+          },
+          "identity_ed25519": {
+            "type": "string"
+          },
+          "one_time_key": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DMOneTimeKey"
+              }
+            ],
+            "type": "object"
+          },
+          "fallback_key": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DMOneTimeKey"
+              }
+            ],
+            "type": "object"
+          }
+        }
+      },
+      "DMSendRequest": {
+        "type": "object",
+        "description": "POST /api/dm/messages body. ciphertext is opaque to the server; only olm protocol version 1 is accepted.",
+        "required": [
+          "device_id",
+          "recipient_user_id",
+          "recipient_device_id",
+          "client_message_id",
+          "protocol",
+          "protocol_version",
+          "message_type",
+          "ciphertext"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient_device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "client_message_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Client-generated idempotency key."
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "olm"
+            ]
+          },
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "message_type": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ciphertext": {
+            "type": "string",
+            "description": "standard Base64 (padding optional) opaque ciphertext; never decrypted by the relay."
+          }
+        }
+      },
+      "DMSendResponse": {
+        "type": "object",
+        "required": [
+          "message_id",
+          "sequence",
+          "expires_at"
+        ],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DMInboxMessage": {
+        "type": "object",
+        "description": "Opaque ciphertext delivered by GET /api/dm/inbox.",
+        "required": [
+          "message_id",
+          "sender_user_id",
+          "sender_device_id",
+          "recipient_user_id",
+          "recipient_device_id",
+          "sequence",
+          "protocol",
+          "protocol_version",
+          "message_type",
+          "ciphertext",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sender_device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recipient_device_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sequence": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "olm"
+            ]
+          },
+          "protocol_version": {
+            "type": "integer",
+            "enum": [
+              1
+            ]
+          },
+          "message_type": {
+            "type": "integer"
+          },
+          "ciphertext": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "DMPollResponse": {
+        "type": "object",
+        "required": [
+          "messages",
+          "next_after",
+          "has_more"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DMInboxMessage"
+            }
+          },
+          "next_after": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "has_more": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DMAckRequest": {
+        "type": "object",
+        "required": [
+          "device_id"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "MarketplaceCategory": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name",
+          "sort_order"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sort_order": {
+            "type": "integer"
+          }
+        }
+      },
+      "MarketplaceCategoryListData": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceCategory"
+            }
+          }
+        }
+      },
+      "MarketplaceSeller": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "username"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "MarketplaceCategoryObject": {
+        "type": "object",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "MarketplaceImage": {
+        "type": "object",
+        "required": [
+          "id",
+          "url",
+          "sort_order",
+          "is_cover"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "sort_order": {
+            "type": "integer"
+          },
+          "is_cover": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MarketplaceListing": {
+        "type": "object",
+        "required": [
+          "id",
+          "seller",
+          "category",
+          "title",
+          "description",
+          "price_idr",
+          "city",
+          "condition",
+          "status",
+          "images",
+          "is_favorite",
+          "created_at",
+          "updated_at",
+          "expires_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "seller": {
+            "$ref": "#/components/schemas/MarketplaceSeller"
+          },
+          "category": {
+            "$ref": "#/components/schemas/MarketplaceCategoryObject"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "price_idr": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "city": {
+            "type": "string"
+          },
+          "latitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "longitude": {
+            "type": "number",
+            "nullable": true
+          },
+          "distance_km": {
+            "type": "number",
+            "nullable": true
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "new",
+              "like_new",
+              "good",
+              "fair"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "sold",
+              "archived"
+            ]
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceImage"
+            }
+          },
+          "is_favorite": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MarketplaceListingData": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarketplaceListing"
+          }
+        }
+      },
+      "MarketplaceListingPage": {
+        "type": "object",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceListing"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": [
+              "next_cursor"
+            ],
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        }
+      },
+      "MarketplaceCreateRequest": {
+        "type": "object",
+        "required": [
+          "category",
+          "title",
+          "description",
+          "price_idr",
+          "city",
+          "condition"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "electronics",
+              "vehicles",
+              "home_living",
+              "fashion",
+              "sports_hobbies",
+              "baby_kids",
+              "books_media",
+              "other"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 5000
+          },
+          "price_idr": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "city": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "new",
+              "like_new",
+              "good",
+              "fair"
+            ]
+          },
+          "latitude": {
+            "type": "number"
+          },
+          "longitude": {
+            "type": "number"
+          }
+        }
+      },
+      "MarketplaceStatusRequest": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "sold",
+              "archived"
+            ]
+          }
+        }
+      },
+      "MarketplaceImageIntentRequest": {
+        "type": "object",
+        "required": [
+          "content_type",
+          "size_bytes"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 10485760
+          }
+        }
+      },
+      "MarketplaceImageIntentData": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "upload_url",
+              "http_method",
+              "upload_headers",
+              "image_id",
+              "expires_at",
+              "max_size_bytes"
+            ],
+            "properties": {
+              "upload_url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "http_method": {
+                "type": "string"
+              },
+              "upload_headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "image_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "max_size_bytes": {
+                "type": "integer",
+                "format": "int64"
+              }
+            }
+          }
+        }
+      },
+      "MarketplaceReportRequest": {
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "scam",
+              "prohibited",
+              "misleading",
+              "other"
+            ]
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      },
+      "MarketplaceContactData": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "listing_id",
+              "seller_user_id",
+              "created"
+            ],
+            "properties": {
+              "listing_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "seller_user_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "created": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "MarketplaceReport": {
+        "type": "object",
+        "required": [
+          "id",
+          "listing_id",
+          "reporter_user_id",
+          "reason",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "listing_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reporter_user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "dismissed",
+              "resolved"
+            ],
+            "description": "open = not reviewed; dismissed = reviewed, no action; resolved = moderator took action."
+          },
+          "resolution": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "dismissed",
+              "resolved"
+            ],
+            "description": "dismissed = report rejected; resolved = action taken. Uses the existing status column; moderator is from MARKETPLACE_MODERATOR_USER_IDS."
+          },
+          "review_note": {
+            "type": "string"
+          },
+          "reviewed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "listing_title": {
+            "type": "string"
+          },
+          "reporter_username": {
+            "type": "string"
+          },
+          "reviewer_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        }
+      },
+      "MarketplaceReportPage": {
+        "type": "object",
+        "required": [
+          "data",
+          "pagination"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MarketplaceReport"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": [
+              "next_cursor"
+            ],
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          }
+        }
+      },
+      "MarketplaceReviewRequest": {
+        "type": "object",
+        "required": [
+          "resolution"
+        ],
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "dismissed",
+              "resolved"
+            ],
+            "description": "dismissed = no action; resolved = action taken. No new status value or migration."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "401 — JWT missing, invalid or expired (UNAUTHORIZED).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "404 — resource missing, or not visible to the caller (anti-enumeration; NOT_FOUND).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Validation": {
+        "description": "400 — malformed body / bad parameters (VALIDATION_ERROR).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Internal": {
+        "description": "500 — unexpected server error (INTERNAL_ERROR).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Rate limited / daily quota exceeded (429).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    }
+  }
+}
