@@ -99,7 +99,6 @@ services:
     image: ghcr.io/matrix-construct/tuwunel:v1.8.1
     container_name: mokibox-tuwunel
     restart: unless-stopped
-    command: ["tuwunel"]
     environment:
       TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
