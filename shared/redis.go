@@ -222,6 +222,12 @@ func EnqueueCleanupVideo(client *asynq.Client, payload CleanupVideoPayload, opts
 	if err != nil {
 		return nil, fmt.Errorf("EnqueueCleanupVideo: build task: %w", err)
 	}
+	// Bounded retries are owned by HandleCleanupVideo: it
+	// re-enqueues with its own capped backoff and returns
+	// an error only once that budget is exhausted. Disable
+	// asynq's own (much larger) retry budget so a transient
+	// failure can never become an unbounded retry loop.
+	opts = append([]asynq.Option{asynq.MaxRetry(0)}, opts...)
 	info, err := client.Enqueue(task, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("EnqueueCleanupVideo: enqueue: %w", err)

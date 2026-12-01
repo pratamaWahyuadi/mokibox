@@ -58,6 +58,52 @@ import (
 // 24 hours" without naming a constant.
 const cleanupGrace = 24 * time.Hour
 
+// cleanupMaxAttempts bounds handler-owned retries. The
+// initial 24h task is attempt 0; at most three further
+// attempts are scheduled before the task is returned as
+// an error and archived by asynq (the producer sets
+// MaxRetry(0) so asynq cannot add its own retries).
+const cleanupMaxAttempts = 3
+
+// cleanupRetryBackoff returns the ProcessIn delay for
+// the next attempt and whether another attempt is
+// allowed. Linear backoff mirrors transcode's
+// retryDelayFor but starts at 30s instead of growing
+// without a ceiling.
+func cleanupRetryBackoff(attempt int) (time.Duration, bool) {
+	if attempt < 0 || attempt >= cleanupMaxAttempts {
+		return 0, false
+	}
+	return time.Duration(attempt+1) * 30 * time.Second, true
+}
+
+// retryCleanupVideo re-enqueues the same video with a
+// bounded backoff. It returns nil while a retry was
+// scheduled, or the error that should be handed back to
+// asynq once the budget is exhausted.
+func (w *Worker) retryCleanupVideo(payload shared.CleanupVideoPayload, err error) error {
+	delay, ok := cleanupRetryBackoff(payload.Attempt)
+	if !ok {
+		w.Logger.Error("HandleCleanupVideo: retry budget exhausted",
+			"video_id", payload.VideoID, "attempt", payload.Attempt, "err", err)
+		return err
+	}
+	next := payload
+	next.Attempt = payload.Attempt + 1
+	task, terr := shared.NewCleanupVideoTask(next)
+	if terr != nil {
+		w.Logger.Error("HandleCleanupVideo: build retry task", "err", terr, "video_id", payload.VideoID)
+		return terr
+	}
+	if _, eerr := w.Asynq.Enqueue(task, asynq.ProcessIn(delay), asynq.MaxRetry(0)); eerr != nil {
+		w.Logger.Error("HandleCleanupVideo: enqueue retry", "err", eerr, "video_id", payload.VideoID)
+		return eerr
+	}
+	w.Logger.Warn("HandleCleanupVideo: scheduled bounded retry",
+		"video_id", payload.VideoID, "attempt", next.Attempt, "delay", delay.String(), "err", err)
+	return nil
+}
+
 // HandleCleanupObjects unmarshals
 // CleanupObjectsPayload{Keys} and deletes each key.
 // Missing keys are silently skipped by R2Client.DeleteObjects
@@ -143,7 +189,7 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 			return nil
 		}
 		w.Logger.Error("HandleCleanupVideo: load video", "err", err, "video_id", videoID)
-		return nil
+		return w.retryCleanupVideo(payload, err)
 	}
 	if video.Status != "DELETED" {
 		w.Logger.Info("HandleCleanupVideo: not DELETED, skip",
@@ -166,14 +212,16 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 		remaining := cleanupGrace - elapsed
 		w.Logger.Info("HandleCleanupVideo: grace period not yet elapsed, re-enqueue",
 			"video_id", videoID, "remaining", remaining.String())
-		task, terr := shared.NewCleanupVideoTask(shared.CleanupVideoPayload{VideoID: videoID.String()})
+		next := payload
+		next.VideoID = videoID.String() // preserve bounded-retry attempt count
+		task, terr := shared.NewCleanupVideoTask(next)
 		if terr != nil {
 			w.Logger.Error("HandleCleanupVideo: build re-enqueue task", "err", terr, "video_id", videoID)
-			return nil
+			return w.retryCleanupVideo(payload, terr)
 		}
-		if _, eerr := shared.EnqueueWithDelay(w.Asynq, task, remaining); eerr != nil {
+		if _, eerr := w.Asynq.Enqueue(task, asynq.ProcessIn(remaining), asynq.MaxRetry(0)); eerr != nil {
 			w.Logger.Error("HandleCleanupVideo: enqueue re-enqueue", "err", eerr, "video_id", videoID)
-			return nil
+			return w.retryCleanupVideo(payload, eerr)
 		}
 		return nil
 	}
@@ -205,7 +253,7 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 		if err := w.R2.DeletePrefix(ctx, prefix); err != nil {
 			w.Logger.Error("HandleCleanupVideo: delete hls prefix", "err", err,
 				"hls_prefix", video.HlsPrefix.String)
-			return err
+			return w.retryCleanupVideo(payload, err)
 		}
 	}
 	if video.ThumbnailKey.Valid && video.ThumbnailKey.String != "" {
@@ -214,12 +262,12 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 	if err := w.R2.DeleteObjects(ctx, keys); err != nil {
 		w.Logger.Error("HandleCleanupVideo: delete raw + thumb", "err", err,
 			"keys_count", len(keys))
-		return err
+		return w.retryCleanupVideo(payload, err)
 	}
 
 	if err := w.Queries.DeleteVideoRow(ctx, videoID); err != nil {
 		w.Logger.Error("HandleCleanupVideo: hard delete row", "err", err, "video_id", videoID)
-		return err
+		return w.retryCleanupVideo(payload, err)
 	}
 
 	w.Logger.Info("HandleCleanupVideo: success", "video_id", videoID,
