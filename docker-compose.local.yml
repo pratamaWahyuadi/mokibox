@@ -1,5 +1,5 @@
-# LOCAL DEV ONLY — shared baseline stack (Postgres + Redis + MinIO + TLS).
-# Never use on VPS. Start with:
+# LOCAL DEMO ONLY — full-featured stack (Live + Marketplace + DM relay +
+# Tuwunel + MinIO + TLS). Never use on VPS. Start with:
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Requires:
@@ -44,9 +44,14 @@ services:
       # Container-internal DSNs (override host-style .env values).
       DATABASE_URL: postgres://tiktok_api:${TIKTOK_API_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_ADDR: redis:6379
+      MEDIAMTX_API_URL: http://mediamtx:9997
       ZITADEL_ISSUER_URL: ${ZITADEL_ISSUER_URL}
       R2_ENDPOINT: ${R2_ENDPOINT}
       API_BASE_URL: ${API_BASE_URL}
+      # Local demo enables all three features.
+      DM_E2EE_ENABLED: "true"
+      MARKETPLACE_ENABLED: "true"
+      LIVE_ENABLED: "true"
       # Trust the mkcert CA for HTTPS calls to Zitadel / MinIO.
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
@@ -82,6 +87,8 @@ services:
         aliases:
           - api.mokibox.my.id
           - auth.mokibox.my.id
+          - chat.mokibox.my.id
+          - live.mokibox.my.id
           - minio.mokibox.my.id
       zitadel:
         aliases:
