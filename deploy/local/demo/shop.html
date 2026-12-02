@@ -29,7 +29,8 @@
    <label class="field"><span>Kategori <b class="required">*</b></span>
     <select id="cat" required><option value="electronics">Electronics</option><option value="vehicles">Vehicles</option><option value="home_living">Home &amp; Living</option><option value="fashion">Fashion</option><option value="sports_hobbies">Sports &amp; Hobbies</option><option value="baby_kids">Baby &amp; Kids</option><option value="books_media">Books &amp; Media</option><option value="other">Other</option></select></label>
    <label class="field"><span>Harga (IDR) <b class="required">*</b></span>
-    <input id="price" type="number" min="1" step="1" required placeholder="Harga (IDR)"></label>
+    <input id="price" type="number" inputmode="numeric" min="1" step="1" required placeholder="Harga (IDR)">
+    <small class="muted">Angka saja, tanpa titik/koma (mis. 1500000)</small></label>
    <label class="field"><span>Kota <b class="required">*</b></span>
     <input id="city" required maxlength="100" placeholder="Kota (mis. Jakarta)"></label>
    <label class="field"><span>Kondisi <b class="required">*</b></span>
@@ -57,21 +58,36 @@
     el('createLog').textContent=el('createLog').textContent ? el('createLog').textContent+"\n"+line : line;
   }
 
-  function listingErrors(body){
+  function priceError(raw, badInput){
+    // Validate the raw input, not Number(): "1.000" must not silently become Rp 1.
+    if(badInput || !/^[1-9]\d*$/.test(raw)) return 'price_idr: harus angka bulat saja, tanpa titik/koma';
+    return '';
+  }
+
+  function listingErrors(body, priceErr){
     const errs=[];
     if(!body.title)errs.push('title: title is required');
     if(!body.description)errs.push('description: description is required');
-    if(!Number.isFinite(body.price_idr)||body.price_idr<=0)errs.push('price_idr: price_idr must be greater than 0');
+    if(priceErr)errs.push(priceErr);
     if(!body.city)errs.push('city: city is required');
     return errs;
+  }
+
+  function createFailureMessage(e){
+    const m=(e&&e.message)||'gagal';
+    // The gateway reports malformed JSON as "invalid JSON body"; on this form
+    // that almost always means a decimal/thousand separator slipped through.
+    return /invalid JSON body/i.test(m) ? m+' — periksa format harga (angka saja, tanpa titik/koma)' : m;
   }
 
   async function createListing(ev){
     if(ev)ev.preventDefault();
     if(!requireAuth()||createBusy)return;
+    const priceRaw=el('price').value.trim();
+    const priceBad=!!(el('price').validity&&el('price').validity.badInput);
     const body={title:el('title').value.trim(),description:el('desc').value.trim(),category:el('cat').value,
-      price_idr:Number(el('price').value),city:el('city').value.trim(),condition:el('cond').value};
-    const errs=listingErrors(body);
+      price_idr:Number(priceRaw),city:el('city').value.trim(),condition:el('cond').value};
+    const errs=listingErrors(body, priceError(priceRaw, priceBad));
     if(errs.length){el('createLog').textContent='❌ '+errs.join('; ')+'.';return;}
     const btn=el('createBtn'), label=btn.textContent;
     createBusy=true;
@@ -84,7 +100,7 @@
         listing=r.data;
         clog('✅ Listing dibuat: '+listing.id);
       }catch(e){
-        clog('❌ Gagal membuat listing: '+e.message);
+        clog('❌ Gagal membuat listing: '+createFailureMessage(e));
         return;
       }
       const f=el('photo').files[0];
