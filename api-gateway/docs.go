@@ -18,9 +18,10 @@ package main
 import (
 	_ "embed"
 	"net/http"
-	"os"
 
 	"github.com/labstack/echo/v4"
+
+	"github.com/pratamaWahyuadi/mokibox/shared"
 )
 
 // swaggerJSON is the raw OpenAPI document served at GET /api/docs/swagger.json.
@@ -53,11 +54,14 @@ var oauth2RedirectJS []byte
 // root Echo. They are deliberately OUTSIDE the auth group: the contract is
 // documentation, and anonymous reads keep Swagger UI usable for anyone
 // (including security reviewers probing the API surface).
-func registerDocsRoutes(e *echo.Echo) {
+func registerDocsRoutes(e *echo.Echo, cfg *shared.APIConfig) {
 	// Public, non-secret UI configuration. Keeping the PKCE client ID here
 	// avoids hardcoding a local Zitadel app into the embedded HTML.
 	e.GET("/api/docs/config.json", func(c echo.Context) error {
-		clientID := os.Getenv("ZITADEL_SPA_CLIENT_ID")
+		clientID := ""
+		if cfg != nil {
+			clientID = cfg.ZitadelSPAClientID
+		}
 		return c.JSON(http.StatusOK, map[string]string{"oauth_client_id": clientID})
 	})
 	e.GET("/api/docs/swagger.json", func(c echo.Context) error {
