@@ -99,8 +99,10 @@ func (s *stubVideoStore) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoD
 
 // stubVideoTx scripts the confirm-tx body.
 type stubVideoTx struct {
-	getForUpdate func(ctx context.Context, id uuid.UUID) (db.Video, error)
-	confirmFlip  func(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error)
+	getForUpdate       func(ctx context.Context, id uuid.UUID) (db.Video, error)
+	confirmFlip        func(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error)
+	upsertHashtag      func(ctx context.Context, name string) (db.UpsertHashtagRow, error)
+	insertVideoHashtag func(ctx context.Context, arg db.InsertVideoHashtagParams) error
 }
 
 func (s *stubVideoTx) GetVideoByIDForUpdate(ctx context.Context, id uuid.UUID) (db.Video, error) {
@@ -114,6 +116,24 @@ func (s *stubVideoTx) ConfirmVideoProcessing(ctx context.Context, arg db.Confirm
 		return db.Video{}, errors.New("stubVideoTx: confirmFlip not scripted")
 	}
 	return s.confirmFlip(ctx, arg)
+}
+
+// UpsertHashtag defaults to a deterministic success so the
+// existing confirm tests (which never script hashtags) keep
+// exercising the tx without extra setup.
+func (s *stubVideoTx) UpsertHashtag(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
+	if s.upsertHashtag != nil {
+		return s.upsertHashtag(ctx, name)
+	}
+	return db.UpsertHashtagRow{ID: uuid.New(), Name: name}, nil
+}
+
+// InsertVideoHashtag defaults to success for the same reason.
+func (s *stubVideoTx) InsertVideoHashtag(ctx context.Context, arg db.InsertVideoHashtagParams) error {
+	if s.insertVideoHashtag != nil {
+		return s.insertVideoHashtag(ctx, arg)
+	}
+	return nil
 }
 
 // stubVideoTxRunner mirrors sqlTxRunner for videoTxStore.
@@ -278,6 +298,98 @@ func TestConfirmUpload_HappyPath(t *testing.T) {
 	}
 	if len(enq.transcodePayloads) != 1 || enq.transcodePayloads[0].VideoID != testVideoID.String() {
 		t.Errorf("transcode enqueues = %+v, want 1 with the confirmed id", enq.transcodePayloads)
+	}
+}
+
+func TestConfirmUpload_LinksParsedHashtags(t *testing.T) {
+	store := &stubVideoStore{}
+	var upserted []string
+	linked := make(map[uuid.UUID]uuid.UUID) // hashtag id -> video id
+	tx := &stubVideoTx{
+		getForUpdate: func(ctx context.Context, id uuid.UUID) (db.Video, error) {
+			return db.Video{ID: id, UserID: testViewerID, Status: "PENDING_UPLOAD", R2Key: testR2Key}, nil
+		},
+		confirmFlip: func(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error) {
+			return db.Video{
+				ID:     arg.ID,
+				UserID: arg.UserID,
+				Status: "PROCESSING",
+				// Mixed case, duplicate, and an embedded
+				// "abc#def" that must NOT be parsed (no
+				// whitespace boundary before the '#').
+				Description: sql.NullString{String: "check #Go #KOPI #go abc#def", Valid: true},
+			}, nil
+		},
+		upsertHashtag: func(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
+			upserted = append(upserted, name)
+			return db.UpsertHashtagRow{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)), Name: name}, nil
+		},
+		insertVideoHashtag: func(ctx context.Context, arg db.InsertVideoHashtagParams) error {
+			linked[arg.HashtagID] = arg.VideoID
+			return nil
+		},
+	}
+	runner := &stubVideoTxRunner{tx: tx}
+	r2 := &stubR2{headObject: func(ctx context.Context, key string) (int64, error) { return 5 * 1024 * 1024, nil }}
+	vh := newVideoHandlerForTest(store, runner, r2, &stubEnqueuer{}, testConfirmCfg)
+	e := newVideoEcho(vh, http.MethodPost, "/api/videos/confirm", vh.ConfirmUpload)
+
+	body := fmt.Sprintf(`{"video_id":%q,"r2_key":%q}`, testVideoID.String(), testR2Key)
+	rec := doJSON(e, http.MethodPost, "/api/videos/confirm", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	if len(upserted) != 2 || upserted[0] != "go" || upserted[1] != "kopi" {
+		t.Fatalf("upserted = %v, want [go kopi]", upserted)
+	}
+	if len(linked) != 2 {
+		t.Fatalf("linked rows = %d, want 2", len(linked))
+	}
+	for hashtagID, videoID := range linked {
+		if videoID != testVideoID {
+			t.Errorf("hashtag %s linked to %s, want %s", hashtagID, videoID, testVideoID)
+		}
+	}
+	if !runner.committed {
+		t.Error("hashtag linking must commit with the confirm")
+	}
+}
+
+func TestConfirmUpload_HashtagFailureRollsBack(t *testing.T) {
+	store := &stubVideoStore{}
+	tx := &stubVideoTx{
+		getForUpdate: func(ctx context.Context, id uuid.UUID) (db.Video, error) {
+			return db.Video{ID: id, UserID: testViewerID, Status: "PENDING_UPLOAD", R2Key: testR2Key}, nil
+		},
+		confirmFlip: func(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error) {
+			return db.Video{
+				ID:          arg.ID,
+				UserID:      arg.UserID,
+				Status:      "PROCESSING",
+				Description: sql.NullString{String: "#go", Valid: true},
+			}, nil
+		},
+		upsertHashtag: func(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
+			return db.UpsertHashtagRow{}, errors.New("db down")
+		},
+	}
+	runner := &stubVideoTxRunner{tx: tx}
+	r2 := &stubR2{headObject: func(ctx context.Context, key string) (int64, error) { return 5 * 1024 * 1024, nil }}
+	enq := &stubEnqueuer{}
+	vh := newVideoHandlerForTest(store, runner, r2, enq, testConfirmCfg)
+	e := newVideoEcho(vh, http.MethodPost, "/api/videos/confirm", vh.ConfirmUpload)
+
+	body := fmt.Sprintf(`{"video_id":%q,"r2_key":%q}`, testVideoID.String(), testR2Key)
+	rec := doJSON(e, http.MethodPost, "/api/videos/confirm", body)
+	assertErrCode(t, rec, http.StatusInternalServerError, shared.CodeInternalError)
+	if runner.committed {
+		t.Error("hashtag link failure must roll the confirm back")
+	}
+	if !runner.aborted {
+		t.Error("hashtag link failure must abort the tx")
+	}
+	if len(enq.transcodePayloads) != 0 {
+		t.Errorf("transcode must not be enqueued after a failed link, got %+v", enq.transcodePayloads)
 	}
 }
 

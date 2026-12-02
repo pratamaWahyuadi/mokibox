@@ -211,6 +211,7 @@ func videoObjectFromSearchRow(ctx context.Context, r2 r2ObjectStore, cfg *shared
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
 		IsOwner:       hasViewer && r.UserID == viewerID,
+		Hashtags:      wireHashtags(r.Hashtags),
 	}
 	if r.Title.Valid {
 		v := r.Title.String

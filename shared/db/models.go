@@ -88,6 +88,12 @@ type Follow struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type Hashtag struct {
+	ID        uuid.UUID `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Like struct {
 	UserID    uuid.UUID `json:"user_id"`
 	VideoID   uuid.UUID `json:"video_id"`
@@ -223,4 +229,10 @@ type Video struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+}
+
+type VideoHashtag struct {
+	VideoID   uuid.UUID `json:"video_id"`
+	HashtagID uuid.UUID `json:"hashtag_id"`
+	CreatedAt time.Time `json:"created_at"`
 }

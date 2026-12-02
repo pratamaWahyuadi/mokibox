@@ -47,7 +47,7 @@ type userStore interface {
 	visibilityStore
 	GetUserProfileWithStats(ctx context.Context, arg db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error)
 	UpdateUserProfile(ctx context.Context, arg db.UpdateUserProfileParams) (db.UpdateUserProfileRow, error)
-	ListVideosByUser(ctx context.Context, arg db.ListVideosByUserParams) ([]db.Video, error)
+	ListVideosByUser(ctx context.Context, arg db.ListVideosByUserParams) ([]db.ListVideosByUserRow, error)
 	FollowUser(ctx context.Context, arg db.FollowUserParams) error
 	GetFollow(ctx context.Context, arg db.GetFollowParams) (db.Follow, error)
 	DeleteFollow(ctx context.Context, arg db.DeleteFollowParams) error
@@ -577,6 +577,7 @@ type userVideoItem struct {
 	UserID          uuid.UUID `json:"user_id"`
 	Title           *string   `json:"title"`
 	Description     *string   `json:"description"`
+	Hashtags        []string  `json:"hashtags"`
 	DurationSeconds *int      `json:"duration_seconds"`
 	Status          string    `json:"status"`
 	RetryCount      int       `json:"retry_count"`
@@ -592,7 +593,7 @@ type userVideoItem struct {
 
 // videoToItem maps a sqlc Video to the wire subset. nil
 // URLs are intentional (see userVideoItem doc).
-func videoToItem(v db.Video, isOwner bool) userVideoItem {
+func videoToItem(v db.ListVideosByUserRow, isOwner bool) userVideoItem {
 	item := userVideoItem{
 		ID:            v.ID,
 		UserID:        v.UserID,
@@ -603,6 +604,7 @@ func videoToItem(v db.Video, isOwner bool) userVideoItem {
 		CommentsCount: int(v.CommentsCount),
 		CreatedAt:     v.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"),
 		IsOwner:       isOwner,
+		Hashtags:      wireHashtags(v.Hashtags),
 	}
 	if v.Title.Valid {
 		t := v.Title.String

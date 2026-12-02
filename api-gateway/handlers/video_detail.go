@@ -177,6 +177,7 @@ func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.AP
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
 		IsOwner:       isOwner,
+		Hashtags:      wireHashtags(r.Hashtags),
 	}
 	if r.Title.Valid {
 		v := r.Title.String

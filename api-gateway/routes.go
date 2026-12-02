@@ -32,6 +32,14 @@
 //     per-IP limiter)
 //   - GET  /api/search                        (auth OPTIONAL,
 //     same semantics as /api/feed/home)
+//   - GET  /api/hashtags/search?q=             (auth OPTIONAL;
+//     HASHTAGS_ENABLED)
+//   - GET  /api/hashtags/trending              (auth OPTIONAL;
+//     HASHTAGS_ENABLED)
+//   - GET  /api/hashtags/:name                 (auth OPTIONAL;
+//     HASHTAGS_ENABLED)
+//   - GET  /api/hashtags/:name/videos          (auth OPTIONAL;
+//     HASHTAGS_ENABLED)
 //   - POST /api/videos/upload-intent         (auth)
 //   - POST /api/videos/confirm               (auth)
 //   - GET  /api/videos/:id                   (auth)
@@ -369,6 +377,21 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewSearchHandler: %v", err))
 	}
 	e.GET("/api/search", searchH.Search, authenticateOptional, searchRateLimit)
+
+	// Hashtag read surface (issue #110). Auth OPTIONAL like
+	// the feed/search: anonymous sees public videos only.
+	// The handlers return 404 when HASHTAGS_ENABLED is off,
+	// so the routes can be registered unconditionally.
+	// Static /search and /trending are registered before the
+	// :name routes so Echo's matcher cannot shadow them.
+	hashtagH, err := handlers.NewHashtagHandler(d.Queries, d.R2, d.Cfg)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewHashtagHandler: %v", err))
+	}
+	e.GET("/api/hashtags/search", hashtagH.SearchHashtags, authenticateOptional, searchRateLimit)
+	e.GET("/api/hashtags/trending", hashtagH.TrendingHashtags, authenticateOptional, feedRateLimit)
+	e.GET("/api/hashtags/:name", hashtagH.GetHashtag, authenticateOptional, feedRateLimit)
+	e.GET("/api/hashtags/:name/videos", hashtagH.ListHashtagVideos, authenticateOptional, feedRateLimit)
 
 	// Phase 6.B: video read endpoints. All three
 	// share the same VideoHandler from video.go.

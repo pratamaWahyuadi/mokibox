@@ -82,7 +82,14 @@ SELECT
     EXISTS (
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = sqlc.narg('viewer_id')
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.id = $1
@@ -97,15 +104,27 @@ LIMIT 1;
 -- name: ListVideosByUser :many
 -- Owner sees all rows except DELETED. Non-owner sees only
 -- READY. The caller decides which branch by branching on
--- (is_owner).
-SELECT *
-FROM videos
-WHERE user_id = $1
-  AND (sqlc.arg('is_owner')::boolean = TRUE  AND status <> 'DELETED'
-       OR sqlc.arg('is_owner')::boolean = FALSE AND status = 'READY')
+-- (is_owner). The SELECT list is explicit so the row carries
+-- the hashtags array for the VideoObject mapper.
+SELECT
+    v.id, v.user_id, v.title, v.description, v.r2_key,
+    v.hls_prefix, v.thumbnail_key, v.duration_seconds,
+    v.status, v.retry_count, v.likes_count, v.views_count,
+    v.comments_count, v.created_at, v.deleted_at,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
+FROM videos v
+WHERE v.user_id = $1
+  AND (sqlc.arg('is_owner')::boolean = TRUE  AND v.status <> 'DELETED'
+       OR sqlc.arg('is_owner')::boolean = FALSE AND v.status = 'READY')
   AND (sqlc.narg('cursor_created')::timestamptz IS NULL
-       OR (created_at, id) < (sqlc.narg('cursor_created')::timestamptz, sqlc.narg('cursor_id')::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (v.created_at, v.id) < (sqlc.narg('cursor_created')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY v.created_at DESC, v.id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListFeedVideos :many
@@ -132,7 +151,14 @@ SELECT
     EXISTS (
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = sqlc.narg('viewer_id')
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'

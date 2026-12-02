@@ -117,6 +117,15 @@ db-migrate-marketplace: ## Apply Marketplace migrations 012-014 and 016 (forward
 			psql -U $(POSTGRES_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1 || exit 1; \
 	done
 
+.PHONY: db-migrate-hashtags
+db-migrate-hashtags: ## Apply migration 019_hashtags.sql (forward-only).
+	@if [ ! -f $(MIGRATIONS)/019_hashtags.sql ]; then \
+		echo "ERROR: $(MIGRATIONS)/019_hashtags.sql not found."; \
+		exit 1; \
+	fi
+	@cat $(MIGRATIONS)/019_hashtags.sql | $(COMPOSE) exec -T $(SERVICE_DB) \
+		psql -U $(POSTGRES_USER) -d $(DB_NAME) -v ON_ERROR_STOP=1
+
 .PHONY: db-psql
 db-psql: ## Open a psql shell as POSTGRES_USER on $(DB_NAME).
 	$(COMPOSE) exec $(SERVICE_DB) psql -U $(POSTGRES_USER) -d $(DB_NAME)
@@ -269,3 +278,20 @@ reconcile-once: ## Enqueue one R2 orphan reconciliation sweep now (batch 100, no
 .PHONY: reconcile-once-dry
 reconcile-once-dry: ## Enqueue one reconciliation sweep in DRY-RUN mode (log only, no cleanup).
 	$(GO) run ./scripts/smoketest/reconcile_enqueue -batch 100 -dry-run=true
+
+# -----------------------------------------------------------
+# Hashtag backfill (issue #110)
+# -----------------------------------------------------------
+
+.PHONY: backfill-hashtags
+backfill-hashtags: ## Re-parse video descriptions into hashtag links (idempotent).
+	$(GO) run ./scripts/backfill_hashtags
+
+.PHONY: backfill-hashtags-dry
+backfill-hashtags-dry: ## Report hashtag links a backfill would write (no writes).
+	$(GO) run ./scripts/backfill_hashtags -dry-run=true
+
+.PHONY: smoke-hashtags-local
+smoke-hashtags-local: ## Run local hashtag HTTP+DB smoke 2x (requires DATABASE_URL + migration 019).
+	@test -n "$(DATABASE_URL)" || { echo "ERROR: DATABASE_URL is required"; exit 1; }
+	@DATABASE_URL="$(DATABASE_URL)" $(GO) run ./scripts/smoketest/hashtags
