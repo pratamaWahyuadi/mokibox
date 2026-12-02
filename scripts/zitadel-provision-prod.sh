@@ -26,7 +26,10 @@ SECDIR=/root/mokibox-secrets
 mkdir -p "$SECDIR" && chmod 700 "$SECDIR"
 IDS="$SECDIR/zitadel-ids.env"
 ADMIN_LOGIN="zitadel-admin@zitadel.$ZITADEL_DOMAIN"
-ADMIN_PASS="${ADMIN_PASS:-Password1!}"
+# ADMIN_PASS WAJIB di-set lewat env (tidak ada default: "Password1!" adalah
+# password bawaan repo/instance awal dan harus sudah dirotasi di prod).
+# Contoh: read -rs ADMIN_PASS && export ADMIN_PASS   # jangan taruh di command line
+: "${ADMIN_PASS:?ADMIN_PASS wajib di-set (password first-instance admin Zitadel)}"
 TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
 
 jqr() { python3 -c "import sys,json;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$1" 2>/dev/null; return 0; }

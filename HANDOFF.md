@@ -29,9 +29,9 @@ mengikuti issue **#105** (langkah + rollback + verifikasi).
     tepat sekali, sebelum recreate gateway (016 sudah terpasang).
   - Memori host ±2,4 GB tersedia; stack baru ±1,6 GB (batas). Pantau
     `docker stats`.
-  - `scripts/zitadel-provision-prod.sh` masih default `ADMIN_PASS=Password1!`
-    (password bawaan repo): wajib set `ADMIN_PASS` eksplisit; default
-    sebaiknya dihapus (belum dikerjakan).
+  - `scripts/zitadel-provision-prod.sh`: `ADMIN_PASS` kini WAJIB di-set
+    (default `Password1!` dihapus). Rotasi password admin first-instance
+    bila masih bawaan.
   - Firewall cloud: buka `11935/tcp`, `8189/udp`, `8890/udp`.
 - **Insiden proses:** `gh pr merge --delete-branch` pada PR bertumpuk menutup
   otomatis #99/#101/#102 (base-nya terhapus). Isinya masuk lewat **#103**
