@@ -1,5 +1,24 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Production deploy — Chat E2EE, Live, Marketplace (2026-12-02)
+
+- Deployment production untuk Chat E2EE (Tuwunel + Element), Live (MediaMTX),
+  dan Marketplace berhasil dilakukan pada 2 Desember 2026.
+- **Arsitektur jaringan:** VPS multi-tenant dengan 19 tenant lain. aaPanel
+  Nginx menjadi edge reverse proxy. Jangan menyalakan container
+  `mokibox-nginx` pada server ini. RTMP tersedia di port publik `11935`;
+  port loopback `8182`–`8186` dipakai sebagai upstream reverse proxy.
+- **GOTCHA KRUSIAL — Tuwunel / Zitadel:** Tuwunel (Rust) crash saat
+  `CLIENT_ID` diparse sebagai integer. Di `docker-compose.yml`, nama env wajib
+  memakai format double underscore
+  `TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID`, dan nilainya wajib dikutip ganda
+  di dalam kutip tunggal agar diteruskan sebagai string:
+  `'"${ZITADEL_CHAT_CLIENT_ID}"'`.
+- **Zitadel:** `scripts/zitadel-provision-prod.sh` dapat gagal pada step 7
+  karena Actions v2 target `AlreadyExists`. Jika itu terjadi, buat
+  `CLIENT_SECRET` secara manual melalui dashboard Zitadel lalu masukkan ke
+  `.env` server.
+
 ## Update 2026-11-30 — Element self-hosted + Replay/VOD
 
 - **Chat UI:** Element Web `v1.12.36` berjalan sebagai service compose
