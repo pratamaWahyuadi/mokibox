@@ -84,3 +84,13 @@ jobs:
           }
           check "users.username_changed_at" "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'users' AND column_name = 'username_changed_at')"
           check "users table" "SELECT to_regclass('users') IS NOT NULL"
+          check "dm_devices" "SELECT to_regclass('dm_devices') IS NOT NULL"
+          check "dm_inbox" "SELECT to_regclass('dm_inbox') IS NOT NULL"
+          check "dm_fallback_keys" "SELECT to_regclass('dm_fallback_keys') IS NOT NULL"
+          check "dm_blocks" "SELECT to_regclass('dm_blocks') IS NOT NULL"
+          check "marketplace_listings" "SELECT to_regclass('marketplace_listings') IS NOT NULL"
+          check "marketplace_contacts" "SELECT to_regclass('marketplace_contacts') IS NOT NULL"
+          check "marketplace_cleanup_outbox" "SELECT to_regclass('marketplace_cleanup_outbox') IS NOT NULL"
+          check "live_streams" "SELECT to_regclass('live_streams') IS NOT NULL"
+          check "live_streams app insert grant" "SELECT has_table_privilege('tiktok_api', 'live_streams', 'INSERT')"
+          check "no worker select grant" "SELECT NOT has_table_privilege('tiktok_worker', 'live_streams', 'SELECT')"

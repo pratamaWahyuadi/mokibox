@@ -43,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
@@ -59,6 +60,7 @@ import (
 type accountTxStore interface {
 	ListVideoKeysByUser(ctx context.Context, userID uuid.UUID) ([]db.ListVideoKeysByUserRow, error)
 	GetUserAvatarKeys(ctx context.Context, id uuid.UUID) (db.GetUserAvatarKeysRow, error)
+	ListMarketplaceImageKeysBySeller(ctx context.Context, sellerUserID uuid.UUID) ([]string, error)
 	DecrementLikesForUser(ctx context.Context, userID uuid.UUID) error
 	DecrementCommentsForUser(ctx context.Context, userID uuid.UUID) error
 	DeleteVideosByUser(ctx context.Context, userID uuid.UUID) error
@@ -68,6 +70,14 @@ type accountTxStore interface {
 	DeleteCommentsByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsForUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsByActor(ctx context.Context, actorID uuid.UUID) error
+	DeleteDMInboxByUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteDMDevicesByUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteDMBlocksByUser(ctx context.Context, userID uuid.UUID) (int64, error)
+	DeleteMarketplaceContactsByUser(ctx context.Context, buyerUserID uuid.UUID) error
+	DeleteMarketplaceReportsByUser(ctx context.Context, reporterUserID uuid.UUID) error
+	DeleteMarketplaceFavoritesByUser(ctx context.Context, userID uuid.UUID) error
+	DeleteMarketplaceListingsBySeller(ctx context.Context, sellerUserID uuid.UUID) error
+	InsertMarketplaceCleanupOutbox(ctx context.Context, keys []string) error
 	TombstoneUser(ctx context.Context, id uuid.UUID) (db.User, error)
 }
 
@@ -76,9 +86,14 @@ type accountTxStore interface {
 // the delete-cascade tx; Queue enqueues the R2
 // cleanup after commit. Both are interfaces so unit
 // tests stub them (account_test.go).
+type liveStreamStopper interface {
+	StopStreamsForHost(context.Context, uuid.UUID) error
+}
+
 type AccountHandler struct {
 	Run   txRunner[accountTxStore]
 	Queue taskEnqueuer
+	Live  liveStreamStopper
 }
 
 // NewAccountHandler builds an AccountHandler from the
@@ -131,6 +146,14 @@ func (h *AccountHandler) DeleteMe(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 
+	if h.Live != nil {
+		if err := h.Live.StopStreamsForHost(ctx, user.ID); err != nil {
+			slog.Error("stop live streams before account deletion failed", "err", err, "user_id", user.ID)
+			return shared.RespondError(c, shared.NewAPIError(shared.CodeLiveStopIncomplete,
+				"account deletion paused because a live publisher could not be disconnected; retry").
+				WithCause(err).WithStatus(http.StatusServiceUnavailable))
+		}
+	}
 	if err := deleteUserData(ctx, h.Run, h.Queue, user.ID); err != nil {
 		// deleteUserData already wraps with
 		// ErrInternal + a context message; the
@@ -174,6 +197,8 @@ func DeleteUserData(ctx context.Context, q *db.Queries, dbHandle *sql.DB, queue 
 //     this user's own videos) -> delete follow edges
 //     both directions -> delete the user's own like +
 //     comment rows -> delete notifications where the
+//     user is recipient or actor -> delete E2EE DM inbox
+//     + device/key/idempotency rows -> Marketplace records -> TombstoneUser.
 //     user is recipient or actor -> TombstoneUser.
 //  2. Commit (runner).
 //  3. AFTER commit: enqueue cleanup:objects with the
@@ -243,6 +268,10 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 				return errNoLocalUser
 			}
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("list avatar keys: %v", err))
+		}
+		marketplaceKeys, err := qtx.ListMarketplaceImageKeysBySeller(ctx, userID)
+		if err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("list Marketplace image keys: %v", err))
 		}
 		r2Keys = make([]string, 0, 3*len(rows)+2)
 		if avatarKeys.AvatarKey.Valid && avatarKeys.AvatarKey.String != "" {
@@ -316,6 +345,42 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete notifications (actor): %v", err))
 		}
 
+		// Step 8: E2EE DM relay data. Migrations 009-011 and 015 are
+		// applied unconditionally, so this runs even when the
+		// DM feature flag is off. The inbox delete covers rows
+		// where the user is sender or recipient;
+		// DeleteDMDevicesByUser cascades the device's one-time
+		// keys, fallback key, and idempotency rows.
+		if _, err := qtx.DeleteDMInboxByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete DM inbox: %v", err))
+		}
+		if _, err := qtx.DeleteDMDevicesByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete DM devices: %v", err))
+		}
+		if _, err := qtx.DeleteDMBlocksByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete DM blocks: %v", err))
+		}
+
+		// Step 9: remove Marketplace contact grants and user data before
+		// tombstoning. Listing deletion cascades dependent images,
+		// favorites, and reports after their R2 keys have been collected.
+		if err := qtx.DeleteMarketplaceContactsByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace contacts: %v", err))
+		}
+		if err := qtx.DeleteMarketplaceReportsByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace reports: %v", err))
+		}
+		if err := qtx.DeleteMarketplaceFavoritesByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace favorites: %v", err))
+		}
+		if err := qtx.DeleteMarketplaceListingsBySeller(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace listings: %v", err))
+		}
+		if err := qtx.InsertMarketplaceCleanupOutbox(ctx, marketplaceKeys); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("record Marketplace image cleanup: %v", err))
+		}
+
+		// Step 10: tombstone. Username placeholder is
 		// Step 8: tombstone. Username placeholder is
 		// deterministic so the UNIQUE constraint on
 		// username keeps holding.

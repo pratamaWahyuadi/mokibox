@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop — MokiBox Demo</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:960px;margin:1.5rem auto;padding:0 1rem;background:#0f1720;color:#e6edf3}
+ h1{color:#4dd0e1} button{background:#4dd0e1;border:0;border-radius:8px;padding:.5rem .9rem;cursor:pointer;margin:.15rem .15rem .15rem 0}
+ button.gray{background:#33454f} input,select,textarea{background:#182430;border:1px solid #263646;color:#e6edf3;border-radius:6px;padding:.45rem;margin:.2rem .3rem .2rem 0;width:100%;box-sizing:border-box}
+ .card{background:#182430;border:1px solid #263646;border-radius:10px;padding:.8rem;margin:.6rem 0}
+ img.thumb{width:90px;height:90px;object-fit:cover;border-radius:8px;margin-right:.5rem;background:#000}
+ .row{display:flex;gap:1rem;flex-wrap:wrap}.col{flex:1;min-width:320px}
+ .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:.7rem}
+ pre{background:#101a22;padding:.5rem;border-radius:6px;font-size:.75rem;max-height:140px;overflow:auto}
+ a{color:#4dd0e1} .muted{color:#8fa3b3;font-size:.85rem}
+</style></head>
+<body>
+ <h1>🛒 Shop / Marketplace</h1>
+ <p><a href="/demo/">← Beranda</a> · <span id="who"></span></p>
+ <div class="row">
+  <div class="col card">
+   <h3>Buat Listing</h3>
+   <input id="title" placeholder="Judul (mis. Kamera Canon Bekas)">
+   <textarea id="desc" placeholder="Deskripsi"></textarea>
+   <select id="cat"><option value="electronics">Electronics</option><option value="vehicles">Vehicles</option><option value="home_living">Home & Living</option><option value="fashion">Fashion</option><option value="sports_hobbies">Sports & Hobbies</option><option value="baby_kids">Baby & Kids</option><option value="books_media">Books & Media</option><option value="other">Other</option></select>
+   <input id="price" type="number" placeholder="Harga (IDR)">
+   <input id="city" placeholder="Kota (mis. Jakarta)">
+   <select id="cond"><option value="new">new</option><option value="like_new">like_new</option><option value="good" selected>good</option><option value="fair">fair</option></select>
+   <label class="muted">Foto (opsional): <input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+   <button onclick="createListing()">Buat Listing + Upload Foto</button>
+   <pre id="createLog"></pre>
+  </div>
+  <div class="col">
+   <h3>Browse</h3>
+   <input id="q" placeholder="Cari (mis. canon)" oninput="browseSoon()">
+   <input id="fcity" placeholder="Filter kota" oninput="browseSoon()">
+   <button class="gray" onclick="browse()">Cari</button>
+   <div id="results" class="grid"></div>
+  </div>
+ </div>
+ <pre id="log"></pre>
+ <script src="/demo/auth.js"></script>
+ <script>
+  function log(x){el('log').textContent=(typeof x==='string'?x:JSON.stringify(x))+"\n"+el('log').textContent;}
+  function clog(x){el('createLog').textContent=typeof x==='string'?x:JSON.stringify(x,null,1);}
+
+  async function createListing(){
+    if(!requireAuth())return;
+    const body={title:el('title').value,description:el('desc').value,category:el('cat').value,
+      price_idr:parseInt(el('price').value||'0'),city:el('city').value,condition:el('cond').value};
+    const r = await api('/api/marketplace/listings',{method:'POST',json:body});
+    const listing = r.data; clog('Listing dibuat: '+listing.id);
+    const f = el('photo').files[0];
+    if(f){
+      const intent = await api('/api/marketplace/listings/'+listing.id+'/images/upload-intent',{method:'POST',json:{content_type:f.type,size_bytes:f.size}});
+      const d = intent.data;
+      const put = await fetch(d.upload_url,{method:'PUT',headers:{'Content-Type':f.type},body:f});
+      if(!put.ok){clog('Upload foto gagal: HTTP '+put.status);return;}
+      const conf = await api('/api/marketplace/listings/'+listing.id+'/images/'+d.image_id+'/confirm',{method:'POST'});
+      clog('Foto ter-upload & terkonfirmasi. URL:\n'+conf.data.url);
+    }
+    browse();
+  }
+
+  async function favorite(id){ await api('/api/marketplace/listings/'+id+'/favorite',{method:'POST'}); browse(); }
+  async function contact(id){
+    const r = await api('/api/marketplace/listings/'+id+'/contact',{method:'POST'});
+    log('Contact grant dibuat. seller_user_id='+r.data.seller_user_id+' — sekarang Anda bisa chat penjual (E2EE) tanpa follow. Lihat halaman Chat.');
+    alert('Contact seller berhasil! Sekarang Anda bisa DM penjual (E2EE). Buka halaman Chat untuk mencoba.');
+  }
+
+  let browseTimer = null, browseSeq = 0;
+  function browseSoon(){
+    clearTimeout(browseTimer);
+    browseTimer = setTimeout(browse, 300);
+  }
+  async function browse(){
+    if(!token())return;
+    clearTimeout(browseTimer);
+    const seq = ++browseSeq;
+    const p = new URLSearchParams();
+    if(el('q').value)p.set('q',el('q').value);
+    if(el('fcity').value)p.set('city',el('fcity').value);
+    const r = await api('/api/marketplace/listings?'+p.toString());
+    // Ignore an older response that arrived after a newer filter request.
+    if(seq !== browseSeq) return;
+    const items = r.data||[];
+    el('results').innerHTML = items.map(s=>
+      '<div class="card">'+
+      (s.images&&s.images[0]?'<img class="thumb" src="'+esc(s.images[0].url)+'" onerror="this.style.display=\'none\'">':'')+
+      '<b>'+esc(s.title)+'</b><br>'+
+      '<span class="muted">'+esc(s.category.name)+' · '+esc(s.city)+' · '+esc(s.condition)+'</span><br>'+
+      '<b>Rp '+Number(s.price_idr).toLocaleString('id-ID')+'</b><br>'+
+      '<span class="muted">oleh '+esc(s.seller.username)+'</span><br>'+
+      '<button class="gray" onclick="favorite(\''+s.id+'\')">♥ Favorite</button>'+
+      '<button onclick="contact(\''+s.id+'\')">💬 Contact Seller</button>'+
+      '</div>').join('') || '<i class="muted">tidak ada hasil</i>';
+  }
+
+  (async()=>{ if(token()){ try{const me=await api('/api/users/me');el('who').textContent=me.data.username;}catch(e){} browse(); } })();
+ </script>
+</body></html>

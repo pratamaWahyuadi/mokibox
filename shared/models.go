@@ -64,9 +64,13 @@ type CleanupObjectsPayload struct {
 }
 
 // CleanupVideoPayload is the body of a cleanup:video
-// task. VideoID identifies the row to finalise.
+// task. VideoID identifies the row to finalise. Attempt
+// counts prior bounded retries of this handler; it is
+// omitted on the wire for the initial 24h task so older
+// producers keep working unchanged.
 type CleanupVideoPayload struct {
 	VideoID string `json:"video_id"`
+	Attempt int    `json:"attempt,omitempty"`
 }
 
 // ReconcileTickPayload is the body of a reconcile:tick

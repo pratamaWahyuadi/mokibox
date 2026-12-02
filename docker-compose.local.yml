@@ -1,5 +1,5 @@
-# LOCAL DEV ONLY — shared baseline stack (Postgres + Redis + MinIO + TLS).
-# Never use on VPS. Start with:
+# LOCAL DEMO ONLY — full-featured stack (Live + Marketplace + DM relay +
+# Tuwunel + MinIO + TLS). Never use on VPS. Start with:
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Requires:
@@ -44,9 +44,14 @@ services:
       # Container-internal DSNs (override host-style .env values).
       DATABASE_URL: postgres://tiktok_api:${TIKTOK_API_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
       REDIS_ADDR: redis:6379
+      MEDIAMTX_API_URL: http://mediamtx:9997
       ZITADEL_ISSUER_URL: ${ZITADEL_ISSUER_URL}
       R2_ENDPOINT: ${R2_ENDPOINT}
       API_BASE_URL: ${API_BASE_URL}
+      # Local demo enables all three features.
+      DM_E2EE_ENABLED: "true"
+      MARKETPLACE_ENABLED: "true"
+      LIVE_ENABLED: "true"
       # Trust the mkcert CA for HTTPS calls to Zitadel / MinIO.
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
@@ -77,15 +82,91 @@ services:
     volumes:
       - ./deploy/nginx/local-tls.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deploy/local/certs:/etc/nginx/local-certs:ro
+      - ./deploy/local/demo:/usr/share/nginx/html/demo:ro
     networks:
       backend:
         aliases:
           - api.mokibox.my.id
           - auth.mokibox.my.id
+          - chat.mokibox.my.id
+          - live.mokibox.my.id
           - minio.mokibox.my.id
       zitadel:
         aliases:
           - auth.mokibox.my.id
+
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v1.8.1
+    container_name: mokibox-tuwunel
+    restart: unless-stopped
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      # Tuwunel parses bare numeric env values as integers; force strings by
+      # embedding quotes so the all-digit Zitadel client IDs stay strings.
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: '"${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
+      # Always show the Zitadel login form (demo must never auto-login).
+      TUWUNEL_IDENTITY_PROVIDER__0__EXTRA_AUTHORIZATION_PARAMETERS: '{ prompt = "login" }'
+      # Tuwunel requires this exact callback path (v1.8.1 docs).
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_SERVER_NAME: '"${TUWUNEL_SERVER_NAME}"'
+      # Trust the local mkcert CA when exchanging the OIDC code with Zitadel.
+      SSL_CERT_FILE: /certs/rootCA.pem
+    volumes:
+      - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+      - ./deploy/tuwunel/tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
+      - tuwuneldata:/var/lib/tuwunel
+    expose:
+      - "8008"
+    # Local demo: lift the pids cap. RocksDB spawns many background threads and
+    # the production pids_limit=200 triggers os error 11 (EAGAIN) on this host.
+    pids_limit: 0
+    networks:
+      backend:
+        aliases:
+          - tuwunel
+
+  element:
+    image: vectorim/element-web:v1.12.36
+    container_name: mokibox-element
+    restart: unless-stopped
+    volumes:
+      - ./deploy/element/config.json:/app/config.json:ro
+      - ./deploy/element/sso-boot.html:/app/sso-boot.html:ro
+      - ./deploy/element/moki-demo.js:/app/moki-demo.js:ro
+    expose:
+      - "80"
+    networks:
+      backend:
+        aliases:
+          - element
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.15.5
+    container_name: mokibox-mediamtx
+    restart: unless-stopped
+    environment:
+      MTX_AUTHHTTPADDRESS: "http://api-gateway:8080/api/live/mediamtx/auth?secret=${LIVE_AUTH_SECRET}"
+      MTX_WEBRTCADDITIONALHOSTS: ""
+    volumes:
+      - ./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - liverecordings:/recordings
+    ports:
+      - "1935:1935"
+      - "8189:8189/udp"
+      - "8890:8890/udp"
+    expose:
+      - "8888"
+      - "8889"
+      - "9996"
+      - "9997"
+    networks:
+      backend:
+        aliases:
+          - mediamtx
 
 networks:
   zitadel:
@@ -94,3 +175,5 @@ networks:
 
 volumes:
   miniodata:
+  tuwuneldata:
+  liverecordings:

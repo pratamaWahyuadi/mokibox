@@ -81,14 +81,130 @@ services:
     # No `ports:` directive on purpose - internal only.
 
   # -------------------------------------------------
-  # API gateway - Go + Echo
-  # (Phase 3 ships the auth + user + webhook code;
-  #  phase 9 wires the production main + validator.)
+  # Tuwunel - Matrix homeserver (E2EE chat)
   #
-  # The api-gateway talks to Zitadel over the host
-  # network using ZITADEL_ISSUER_URL. There is no
-  # `zitadel` service in this compose - it lives in
-  # the separate zitadel-compose project.
+  # Replaces the legacy Go DM relay. Federation is off:
+  # it only serves this deployment's users, keeping
+  # memory/CPU low on a single VPS. Zitadel is the
+  # upstream OIDC identity provider.
+  # -------------------------------------------------
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel:v1.8.1
+    container_name: mokibox-tuwunel
+    restart: unless-stopped
+    # A database migration on upgrade must not be interrupted.
+    stop_grace_period: 30m
+    environment:
+      TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
+      TUWUNEL_SERVER_NAME: ${TUWUNEL_SERVER_NAME:-chat.mokibox.my.id}
+      TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: ${ZITADEL_CHAT_CLIENT_ID}
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: ${ZITADEL_CHAT_CLIENT_SECRET}
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: ${ZITADEL_ISSUER_URL}
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: ${TUWUNEL_PUBLIC_URL:-https://chat.mokibox.my.id}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}
+      # Always show the Zitadel login form for chat SSO. Without this, an
+      # existing Zitadel browser session silently signs in the previous
+      # account, which breaks the two-account demo after a wrong login.
+      TUWUNEL_IDENTITY_PROVIDER__0__EXTRA_AUTHORIZATION_PARAMETERS: '{ prompt = "login" }'
+    volumes:
+      - ./deploy/tuwunel/tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
+      - tuwuneldata:/var/lib/tuwunel
+    expose:
+      - "8008"
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: "1.0"
+    networks:
+      - backend
+
+  # -------------------------------------------------
+  # Element Web - Matrix chat UI.
+  #
+  # Served at https://chat.mokibox.my.id/ by nginx. The
+  # config pins the local Tuwunel homeserver, so users
+  # never type a homeserver URL or choose a provider.
+  # -------------------------------------------------
+  element:
+    image: vectorim/element-web:v1.12.36
+    container_name: mokibox-element
+    restart: unless-stopped
+    volumes:
+      - ./deploy/element/config.json:/app/config.json:ro
+      - ./deploy/element/sso-boot.html:/app/sso-boot.html:ro
+      - ./deploy/element/moki-demo.js:/app/moki-demo.js:ro
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/config.json || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.5"
+    networks:
+      - backend
+
+  # -------------------------------------------------
+  # MediaMTX - live streaming ingest + delivery.
+  #
+  # OBS (or any RTMP client) publishes to :${LIVE_RTMP_PORT:-11935} with a
+  # short-lived token; MediaMTX validates it through the
+  # api-gateway auth callback. Viewers get HLS (:8888) and
+  # WebRTC (:8889) through the live.mokibox.my.id vhost.
+  # Only the ingest ports and the WebRTC ICE UDP port are
+  # published on the host; HLS/WebRTC HTTP and the control
+  # API stay on the internal backend network.
+  mediamtx:
+    image: bluenviron/mediamtx:1.15.5
+    container_name: mokibox-mediamtx
+    restart: unless-stopped
+    environment:
+      # MediaMTX overrides config keys from MTX_* env vars.
+      # The secret keeps the callback unreachable without it.
+      MTX_AUTHHTTPADDRESS: "http://api-gateway:8080/api/live/mediamtx/auth?secret=${LIVE_AUTH_SECRET:-}"
+      # Optional extra WebRTC ICE hosts (comma-separated), e.g. a LAN IP for
+      # local demos. Include live.mokibox.my.id as well when overriding the
+      # default from deploy/mediamtx/mediamtx.yml.
+      MTX_WEBRTCADDITIONALHOSTS: ${MTX_WEBRTCADDITIONALHOSTS:-}
+    volumes:
+      - ./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+      - liverecordings:/recordings
+    ports:
+      # Host port is configurable: 1935 is already taken by another
+      # tenant on the production VPS (hl-backend-mediamtx), so prod
+      # publishes RTMP on 11935. Container-side stays 1935.
+      - "${LIVE_RTMP_PORT:-11935}:1935"
+      - "8890:8890/udp"
+      - "8189:8189/udp"
+    expose:
+      - "8888"
+      - "8889"
+      - "9996"
+      - "9997"
+    depends_on:
+      - api-gateway
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.0"
+    networks:
+      - backend
+
   # -------------------------------------------------
   api-gateway:
     # Build context MUST be the repo root (.) not
@@ -112,6 +228,7 @@ services:
       ZITADEL_ISSUER_URL:  ${ZITADEL_ISSUER_URL}
       ZITADEL_CLIENT_ID:     ${ZITADEL_CLIENT_ID}
       ZITADEL_API_CLIENT_ID: ${ZITADEL_API_CLIENT_ID}
+      ZITADEL_SPA_CLIENT_ID: ${ZITADEL_SPA_CLIENT_ID}
       ZITADEL_TARGET_SIGNING_KEY: ${ZITADEL_TARGET_SIGNING_KEY}
       R2_ACCOUNT_ID:       ${R2_ACCOUNT_ID}
       R2_ACCESS_KEY_ID:    ${R2_ACCESS_KEY_ID}
@@ -122,6 +239,21 @@ services:
       MEDIA_TOKEN_SECRET:  ${MEDIA_TOKEN_SECRET}
       MEDIA_TOKEN_TTL:     ${MEDIA_TOKEN_TTL}
       PRESIGN_UPLOAD_EXPIRY: ${PRESIGN_UPLOAD_EXPIRY}
+      # Go DM relay stays enabled for Marketplace contact-seller parity;
+      # Tuwunel/Matrix remains the primary full-chat client.
+      DM_E2EE_ENABLED:     ${DM_E2EE_ENABLED:-true}
+      DM_INBOX_TTL:        ${DM_INBOX_TTL:-168h}
+      MARKETPLACE_ENABLED: ${MARKETPLACE_ENABLED:-false}
+      MARKETPLACE_SWEEP_INTERVAL: ${MARKETPLACE_SWEEP_INTERVAL:-1m}
+      MARKETPLACE_SWEEP_BATCH:    ${MARKETPLACE_SWEEP_BATCH:-100}
+      MARKETPLACE_MODERATOR_USER_IDS: ${MARKETPLACE_MODERATOR_USER_IDS:-}
+      LIVE_ENABLED:        ${LIVE_ENABLED:-false}
+      LIVE_RTMP_HOST:      ${LIVE_RTMP_HOST:-live.mokibox.my.id}
+      LIVE_RTMP_PORT:      ${LIVE_RTMP_PORT:-11935}
+      LIVE_PUBLIC_URL:     ${LIVE_PUBLIC_URL:-https://live.mokibox.my.id}
+      LIVE_TOKEN_TTL:      ${LIVE_TOKEN_TTL:-12h}
+      MEDIAMTX_API_URL:    ${MEDIAMTX_API_URL:-http://mediamtx:9997}
+      LIVE_AUTH_SECRET:    ${LIVE_AUTH_SECRET:-}
       # Fitur A (PR #92): limiter /api/search & /api/feed/home.
       # Kosong -> default di kode (60/120/min; CIDR dev).
       # Prod WAJIB set TRUSTED_PROXY_CIDRS (gateway gw bridge
@@ -266,8 +398,12 @@ services:
     volumes:
       - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deploy/nginx/certs:/etc/nginx/certs:ro
+      - ./deploy/local/demo:/usr/share/nginx/html/demo:ro
     depends_on:
       - api-gateway
+      - tuwunel
+      - element
+      - mediamtx
     # Hardening (SEC-02, issue #31). Nginx is the only
     # internet-facing service. The docker-entrypoint needs
     # CHOWN (it chowns /var/cache/nginx to the nginx worker
@@ -323,3 +459,5 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  tuwuneldata:
+  liverecordings:

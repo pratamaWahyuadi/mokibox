@@ -1,0 +1,36 @@
+# =====================================================
+# Tuwunel (Matrix homeserver) - minimal single-VPS config.
+# Pinned to Tuwunel v1.8.1 config schema.
+#
+# Secrets and the Zitadel OIDC provider are injected via
+# environment variables from docker-compose / .env, so this
+# file never contains credentials.
+#
+# Reference:
+#   https://matrix-construct.github.io/tuwunel/
+# =====================================================
+
+[global]
+# Permanent Matrix user-ID suffix (@user:chat.mokibox.my.id).
+# Can be overridden by TUWUNEL_SERVER_NAME.
+server_name = "chat.mokibox.my.id"
+database_path = "/var/lib/tuwunel"
+
+# Docker NAT requires binding all interfaces.
+address = ["0.0.0.0"]
+port = 8008
+
+# Bytes; matches the reverse proxy client_max_body_size (20 MB).
+max_request_size = 20000000
+
+# Single VPS: no federation. Local rooms and E2EE still work.
+allow_federation = false
+
+# No open/password registration. Accounts are created on the first
+# Zitadel SSO login by the identity provider's own `registration` flag.
+allow_registration = false
+
+# OAuth/OIDC issuer URL for next-gen Matrix clients (Element X).
+# Must be the public HTTPS base URL of this homeserver.
+[global.well_known]
+client = "https://chat.mokibox.my.id"

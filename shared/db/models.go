@@ -21,6 +21,67 @@ type Comment struct {
 	CreatedAt time.Time     `json:"created_at"`
 }
 
+type DmBlock struct {
+	BlockerID uuid.UUID `json:"blocker_id"`
+	BlockedID uuid.UUID `json:"blocked_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type DmDevice struct {
+	DeviceID           uuid.UUID `json:"device_id"`
+	UserID             uuid.UUID `json:"user_id"`
+	IdentityCurve25519 string    `json:"identity_curve25519"`
+	IdentityEd25519    string    `json:"identity_ed25519"`
+	NextInboxSequence  int64     `json:"next_inbox_sequence"`
+	CreatedAt          time.Time `json:"created_at"`
+}
+
+type DmFallbackKey struct {
+	DeviceID  uuid.UUID `json:"device_id"`
+	KeyID     string    `json:"key_id"`
+	PublicKey string    `json:"public_key"`
+	Signature string    `json:"signature"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type DmIdempotency struct {
+	SenderDeviceID   uuid.UUID     `json:"sender_device_id"`
+	ClientMessageID  uuid.UUID     `json:"client_message_id"`
+	RequestDigest    []byte        `json:"request_digest"`
+	MessageID        uuid.UUID     `json:"message_id"`
+	ResponseSequence sql.NullInt64 `json:"response_sequence"`
+	CreatedAt        time.Time     `json:"created_at"`
+	ExpiresAt        time.Time     `json:"expires_at"`
+}
+
+type DmInbox struct {
+	MessageID         uuid.UUID    `json:"message_id"`
+	SenderUserID      uuid.UUID    `json:"sender_user_id"`
+	SenderDeviceID    uuid.UUID    `json:"sender_device_id"`
+	RecipientUserID   uuid.UUID    `json:"recipient_user_id"`
+	RecipientDeviceID uuid.UUID    `json:"recipient_device_id"`
+	Sequence          int64        `json:"sequence"`
+	ClientMessageID   uuid.UUID    `json:"client_message_id"`
+	Protocol          string       `json:"protocol"`
+	ProtocolVersion   int16        `json:"protocol_version"`
+	MessageType       int16        `json:"message_type"`
+	Ciphertext        []byte       `json:"ciphertext"`
+	CreatedAt         time.Time    `json:"created_at"`
+	ExpiresAt         time.Time    `json:"expires_at"`
+	AcknowledgedAt    sql.NullTime `json:"acknowledged_at"`
+}
+
+type DmOneTimeKey struct {
+	ID        uuid.UUID    `json:"id"`
+	DeviceID  uuid.UUID    `json:"device_id"`
+	KeyID     string       `json:"key_id"`
+	PublicKey string       `json:"public_key"`
+	Signature string       `json:"signature"`
+	CreatedAt time.Time    `json:"created_at"`
+	ClaimedAt sql.NullTime `json:"claimed_at"`
+}
+
 type Follow struct {
 	FollowerID uuid.UUID `json:"follower_id"`
 	FolloweeID uuid.UUID `json:"followee_id"`
@@ -31,6 +92,92 @@ type Like struct {
 	UserID    uuid.UUID `json:"user_id"`
 	VideoID   uuid.UUID `json:"video_id"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type LiveStream struct {
+	ID         uuid.UUID    `json:"id"`
+	HostUserID uuid.UUID    `json:"host_user_id"`
+	Path       string       `json:"path"`
+	Title      string       `json:"title"`
+	Status     string       `json:"status"`
+	CreatedAt  time.Time    `json:"created_at"`
+	EndedAt    sql.NullTime `json:"ended_at"`
+}
+
+type MarketplaceCategory struct {
+	Slug      string `json:"slug"`
+	Name      string `json:"name"`
+	SortOrder int16  `json:"sort_order"`
+}
+
+type MarketplaceCleanupOutbox struct {
+	ID            int64     `json:"id"`
+	R2Keys        []string  `json:"r2_keys"`
+	Status        string    `json:"status"`
+	Attempts      int32     `json:"attempts"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+	LastError     string    `json:"last_error"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type MarketplaceContact struct {
+	ListingID    uuid.UUID    `json:"listing_id"`
+	BuyerUserID  uuid.UUID    `json:"buyer_user_id"`
+	SellerUserID uuid.UUID    `json:"seller_user_id"`
+	CreatedAt    time.Time    `json:"created_at"`
+	ExpiresAt    time.Time    `json:"expires_at"`
+	RevokedAt    sql.NullTime `json:"revoked_at"`
+}
+
+type MarketplaceFavorite struct {
+	UserID    uuid.UUID `json:"user_id"`
+	ListingID uuid.UUID `json:"listing_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type MarketplaceListing struct {
+	ID            uuid.UUID       `json:"id"`
+	SellerUserID  uuid.UUID       `json:"seller_user_id"`
+	CategorySlug  string          `json:"category_slug"`
+	Title         string          `json:"title"`
+	Description   string          `json:"description"`
+	PriceIdr      int64           `json:"price_idr"`
+	City          string          `json:"city"`
+	ItemCondition string          `json:"item_condition"`
+	Status        string          `json:"status"`
+	CreatedAt     time.Time       `json:"created_at"`
+	UpdatedAt     time.Time       `json:"updated_at"`
+	Latitude      sql.NullFloat64 `json:"latitude"`
+	Longitude     sql.NullFloat64 `json:"longitude"`
+	ExpiresAt     time.Time       `json:"expires_at"`
+}
+
+type MarketplaceListingImage struct {
+	ID          uuid.UUID     `json:"id"`
+	ListingID   uuid.UUID     `json:"listing_id"`
+	R2Key       string        `json:"r2_key"`
+	ContentType string        `json:"content_type"`
+	SortOrder   int16         `json:"sort_order"`
+	Status      string        `json:"status"`
+	ExpiresAt   sql.NullTime  `json:"expires_at"`
+	CreatedAt   time.Time     `json:"created_at"`
+	SizeBytes   sql.NullInt64 `json:"size_bytes"`
+	IsCover     bool          `json:"is_cover"`
+}
+
+type MarketplaceReport struct {
+	ID             uuid.UUID      `json:"id"`
+	ListingID      uuid.UUID      `json:"listing_id"`
+	ReporterUserID uuid.UUID      `json:"reporter_user_id"`
+	Reason         string         `json:"reason"`
+	Details        string         `json:"details"`
+	Status         string         `json:"status"`
+	CreatedAt      time.Time      `json:"created_at"`
+	ReviewedAt     sql.NullTime   `json:"reviewed_at"`
+	ReviewerUserID uuid.NullUUID  `json:"reviewer_user_id"`
+	ReviewNote     string         `json:"review_note"`
+	Resolution     sql.NullString `json:"resolution"`
 }
 
 type Notification struct {
