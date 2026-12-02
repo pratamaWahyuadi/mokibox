@@ -94,6 +94,16 @@ type Like struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type LiveStream struct {
+	ID         uuid.UUID    `json:"id"`
+	HostUserID uuid.UUID    `json:"host_user_id"`
+	Path       string       `json:"path"`
+	Title      string       `json:"title"`
+	Status     string       `json:"status"`
+	CreatedAt  time.Time    `json:"created_at"`
+	EndedAt    sql.NullTime `json:"ended_at"`
+}
+
 type MarketplaceCategory struct {
 	Slug      string `json:"slug"`
 	Name      string `json:"name"`

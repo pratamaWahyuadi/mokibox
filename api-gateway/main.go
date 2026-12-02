@@ -246,6 +246,14 @@ func main() {
 	if cfg.DME2EEEnabled {
 		go runDMJanitor(ctx, queries, time.Hour)
 	}
+	if cfg.LiveEnabled {
+		lh, err := handlers.NewLiveHandler(queries, cfg)
+		if err != nil {
+			slog.Error("api-gateway: build live janitor handler", "err", err)
+			os.Exit(1)
+		}
+		go runLiveJanitor(ctx, lh, time.Minute)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,

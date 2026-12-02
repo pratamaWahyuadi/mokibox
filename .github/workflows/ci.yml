@@ -91,3 +91,6 @@ jobs:
           check "marketplace_listings" "SELECT to_regclass('marketplace_listings') IS NOT NULL"
           check "marketplace_contacts" "SELECT to_regclass('marketplace_contacts') IS NOT NULL"
           check "marketplace_cleanup_outbox" "SELECT to_regclass('marketplace_cleanup_outbox') IS NOT NULL"
+          check "live_streams" "SELECT to_regclass('live_streams') IS NOT NULL"
+          check "live_streams app insert grant" "SELECT has_table_privilege('tiktok_api', 'live_streams', 'INSERT')"
+          check "no worker select grant" "SELECT NOT has_table_privilege('tiktok_worker', 'live_streams', 'SELECT')"
