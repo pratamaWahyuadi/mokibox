@@ -2,7 +2,7 @@
 // is the central HTTPErrorHandler installed on the
 // Echo instance via routes.go.
 //
-// Why a separate file
+// # Why a separate file
 //
 // Echo calls e.HTTPErrorHandler when a handler returns
 // a non-nil error, when a middleware rejects the
@@ -67,7 +67,7 @@ import (
 // leaking into the response body.
 func HTTPErrorHandler(err error, c echo.Context) {
 	// Mirror Echo's default guard: a handler that
-// has written a response (e.g. via shared.RespondOK)
+	// has written a response (e.g. via shared.RespondOK)
 	// followed by a return err would otherwise be
 	// silently overwritten by us. Bail.
 	if c.Response().Committed {
@@ -75,15 +75,15 @@ func HTTPErrorHandler(err error, c echo.Context) {
 	}
 	if err == nil {
 		// Nothing to do. Echo's default would still
-// write a body; we leave the response alone so
-// the request handler owns its 2xx outcome.
+		// write a body; we leave the response alone so
+		// the request handler owns its 2xx outcome.
 		return
 	}
 
 	status, code, message, details := mapError(err)
 
 	// Log the original error once. Keep it structured
-// so log aggregation can group by status / path.
+	// so log aggregation can group by status / path.
 	slog.Error("api-gateway: request failed",
 		"err", err,
 		"path", c.Path(),
@@ -93,12 +93,12 @@ func HTTPErrorHandler(err error, c echo.Context) {
 	)
 
 	// Build the envelope. We can't go through
-// shared.RespondError here because Echo calls
-// HTTPErrorHandler instead of returning the error
-// to the chain, so the envelope shape is duplicated
-// for consistency. details is nil unless the error
-// was a *shared.APIError that explicitly attached
-// field errors.
+	// shared.RespondError here because Echo calls
+	// HTTPErrorHandler instead of returning the error
+	// to the chain, so the envelope shape is duplicated
+	// for consistency. details is nil unless the error
+	// was a *shared.APIError that explicitly attached
+	// field errors.
 	if writeErr := c.JSON(status, sharedEnvelope{
 		Error: sharedBody{
 			Code:    code,
@@ -143,9 +143,9 @@ func mapError(err error) (int, shared.ErrorCode, string, []shared.FieldError) {
 // consistent.
 func mapEchoHTTPError(he *echo.HTTPError) (int, shared.ErrorCode, string, []shared.FieldError) {
 	// he.Message can be string or json.Marshaler or
-// error. For 404/405 Echo uses http.StatusText; for
-// bind failures it uses the binding error text. We
-// stringify uniformly.
+	// error. For 404/405 Echo uses http.StatusText; for
+	// bind failures it uses the binding error text. We
+	// stringify uniformly.
 	msg := http.StatusText(he.Code)
 	if s, ok := he.Message.(string); ok && s != "" {
 		msg = s
@@ -157,9 +157,9 @@ func mapEchoHTTPError(he *echo.HTTPError) (int, shared.ErrorCode, string, []shar
 		return he.Code, shared.CodeValidationError, "method not allowed", nil
 	case http.StatusBadRequest:
 		// Body bind failure (malformed JSON, wrong
-// content-type, etc.). Surface as a validation
-// error so clients see the same envelope shape as
-// domain validation failures.
+		// content-type, etc.). Surface as a validation
+		// error so clients see the same envelope shape as
+		// domain validation failures.
 		return he.Code, shared.CodeValidationError, msg, nil
 	case http.StatusRequestTimeout, http.StatusServiceUnavailable:
 		return he.Code, shared.CodeInternalError, msg, nil
@@ -179,7 +179,7 @@ type sharedEnvelope struct {
 }
 
 type sharedBody struct {
-	Code    shared.ErrorCode  `json:"code"`
-	Message string            `json:"message"`
+	Code    shared.ErrorCode    `json:"code"`
+	Message string              `json:"message"`
 	Details []shared.FieldError `json:"details,omitempty"`
 }

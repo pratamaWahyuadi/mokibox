@@ -10,10 +10,10 @@
 //     MediaTokenTTL so a feed view can show the thumbnail
 //     for the same window as the playlist.
 //   - hls_playlist_url: API_BASE_URL/api/videos/<id>/playlist.m3u8?token=<mediaToken>
-//     - the token is verified by the same handler that
-//       serves the playlist, so a single click in the feed
-//       yields a playable stream without a second round
-//       trip through the auth middleware.
+//   - the token is verified by the same handler that
+//     serves the playlist, so a single click in the feed
+//     yields a playable stream without a second round
+//     trip through the auth middleware.
 //
 // All fields follow the contract's "READY-only" rule:
 // non-READY videos (owner view, processing, failed) return

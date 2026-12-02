@@ -1,5 +1,77 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-11-30 — Element self-hosted + Replay/VOD
+
+- **Chat UI:** Element Web `v1.12.36` berjalan sebagai service compose
+  `element` di `https://chat.mokibox.my.id/`. Homeserver dipatok di
+  `deploy/element/config.json`; nginx mengarahkan `/_matrix/` dan
+  `/.well-known/matrix/` ke Tuwunel, `/` ke Element. Pengguna tidak pernah
+  memilih atau mengetik homeserver.
+- **Login satu klik:** tombol **Masuk & Buka Chat** membuka SSO Zitadel, lalu
+  `deploy/element/sso-boot.html` menukar token Matrix, mengisi sesi Element,
+  dan langsung membuka room terenkripsi. Diuji Playwright: `test1` + `test2`
+  kirim/terima dua arah (`CHAT_SEND_E2E_OK`), tanpa prompt homeserver.
+- **Room demo bersih:** `scripts/local/chat-room-provision.sh` membuat room
+  terenkripsi baru tanpa histori pesan lama. Room lama sudah di-leave kedua
+  akun; room admin Tuwunel disembunyikan oleh `deploy/element/moki-demo.js`.
+  Room final: `!xIkfS5zQJ7inlB9TVH:chat.mokibox.my.id`.
+- **Login anti auto-login:** provider Tuwunel mengirim
+  `extra_authorization_parameters = { prompt = "login" }`, jadi Zitadel selalu
+  menampilkan form login (tidak memakai sesi browser lama). `sso-boot.html`
+  membersihkan localStorage/sessionStorage/IndexedDB Element sebelum membuat
+  sesi baru, sehingga ganti akun tidak lagi memunculkan “Tidak dapat memulihkan
+  sesi”. Login demo SPA juga memakai `prompt=login`.
+- **Replay/VOD:** MediaMTX native recording + playback, retensi 24 jam,
+  dilayani nginx di `/playback/`; sudah terbukti publish → HLS → stop →
+  `/playback/list` → MP4 (H264+AAC).
+- **Demo lokal:** satu listing marketplace aktif; halaman demo `/demo/`
+  tersedia juga di config produksi (`deploy/nginx/default.conf`).
+- **Catatan:** Element tetap menampilkan toast opsional “Verifikasi sesi ini”
+  atau “Aktifkan notifikasi” pada perangkat baru; helper demo menutupnya
+  otomatis. Jika muncul, klik **Nanti** / **Abaikan**.
+
+## Chat + Marketplace + Live — local demo siap (2026-11-28, branch `feat/chat-live-marketplace`)
+
+Status: ketiga fitur **jalan dan terverifikasi lokal**, belum di-push dan belum
+dideploy ke VPS. Panduan non-teknis untuk supervisor: `DEMO-LOKAL.md`.
+
+- **Chat:** Tuwunel `v1.8.1` sebagai Matrix homeserver di
+  `chat.mokibox.my.id`, OIDC ke Zitadel, federation dan public registration
+  mati. Redirect URI Zitadel **harus** persis
+  `https://chat.mokibox.my.id/_matrix/client/unstable/login/sso/callback/<ZITADEL_CHAT_CLIENT_ID>`
+  (bug C2: path lama `/_tuwunel/sso/callback/...` membuat endpoint SSO 500).
+  Login SSO headless test1/test2, pembuatan room `m.megolm.v1.aes-sha2`,
+  invite/join, dan pesan sudah diverifikasi. Relay Go DM tetap ada dan dipakai
+  untuk chat dari Shop; local demo menyalakan `DM_E2EE_ENABLED=true`.
+- **Marketplace:** implementasi `feat/marketplace-v1-c2c` dipulihkan ke branch
+  ini. Query `IsDMRecipientAllowed` berada di
+  `sqlc/queries/marketplace_dm.sql`; query DM main tidak ditimpa. Migrasi:
+  012–014 + 016. **Bug C1 diperbaiki:** key-bundle dan send DM sekarang memakai
+  `IsDMRecipientAllowed`, sehingga contact grant Marketplace mengizinkan DM dua
+  arah tanpa mutual follow. Integration test real-PostgreSQL menutup kasus ini.
+  Flag default produksi tetap `MARKETPLACE_ENABLED=false`; local demo menyalakan.
+- **Live:** MediaMTX `1.15.5` + migration `017_live_streams.sql`. RTMP/SRT
+  ingest, HLS/WebRTC playback, publish token HMAC terikat path, public
+  list/detail, owner-only stop. `deploy/mediamtx/mediamtx.yml` sudah divalidasi;
+  `authHTTPExclude` wajib berupa daftar objek `action` pada versi ini.
+  Demo browser mem-publish lewat WHIP; offer dimodifikasi agar hanya H264 supaya
+  HLS MediaMTX jalan (VP8 tidak didukung HLS). Tombol WHEP tersedia sebagai
+  fallback. Terverifikasi: WHIP publish → `is_live=true`, HLS 200, WHEP
+  menerima frame, stop → `ended` + HLS 404 + retry 200 + token lama ditolak.
+- **Local stack:** `docker-compose.local.yml` menjalankan RustFS (S3), nginx TLS,
+  Zitadel, Tuwunel, MediaMTX, gateway/worker dengan semua flag fitur `true`.
+  Halaman demo ada di `/demo/` (`deploy/local/demo/`), Swagger di `/api/docs/`.
+- **QC penuh:** `gofmt`, `go build`, `go vet`, `staticcheck` = 0 temuan;
+  unit test + `-race` hijau; integration (shared/db, api-gateway, handlers) hijau
+  dua kali berturut-turut di DB disposable yang sama; `sqlc generate` tanpa
+  drift; Redocly Swagger **0 error / 0 warning** (53 path, 16 marketplace);
+  `docker compose config -q` dan `nginx -t` OK; E2E Live/Shop/Chat nyata.
+- **Known limitations:** browser harus mempercayai CA lokal dan `/etc/hosts`
+  harus diarahkan ke 127.0.0.1; RTMP ingest v1 belum TLS. UI Element sudah
+  diuji Playwright dan replay/VOD sudah tersedia (lihat update 2026-11-30 di
+  atas). Jangan klaim smoke lokal sebagai production rollout.
+
+---
 ## Fitur A — `/api/search` & `/api/feed/home` auth opsional + limiter gabungan (2026-11-26)
 
 Branch `feat/anonymous-search-feed` (working tree, belum di-commit saat sesi ini).

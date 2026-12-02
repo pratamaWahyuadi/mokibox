@@ -5,8 +5,9 @@
 // api-gateway (which only presigns keys it created).
 //
 // Usage:
-//   go run ./scripts/smoketest/reconcile_presign -put -key uploads/<uid>/seed.bin
-//   go run ./scripts/smoketest/reconcile_presign -get -key hls/<uid>/x.bin
+//
+//	go run ./scripts/smoketest/reconcile_presign -put -key uploads/<uid>/seed.bin
+//	go run ./scripts/smoketest/reconcile_presign -get -key hls/<uid>/x.bin
 package main
 
 import (

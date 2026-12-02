@@ -10,7 +10,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -46,9 +45,9 @@ type stubUserStore struct {
 	listFollowing       func(ctx context.Context, arg db.ListFollowingParams) ([]db.ListFollowingRow, error)
 	insertNotification  func(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error)
 	// username-change surface (Fitur B).
-	updateUsername        func(ctx context.Context, arg db.UpdateUsernameParams) (db.UpdateUsernameRow, error)
-	getUsernameChangedAt  func(ctx context.Context, userID uuid.UUID) (db.GetUsernameChangedAtRow, error)
-	updateUsernameCalls   int32 // atomic counter for the race test
+	updateUsername       func(ctx context.Context, arg db.UpdateUsernameParams) (db.UpdateUsernameRow, error)
+	getUsernameChangedAt func(ctx context.Context, userID uuid.UUID) (db.GetUsernameChangedAtRow, error)
+	updateUsernameCalls  int32 // atomic counter for the race test
 	// videoStore surface (satisfied alongside userStore so the
 	// video-detail tests can reuse this stub).
 	getVideoDetail func(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error)
@@ -897,7 +896,7 @@ func TestWebhook_UnsupportedEvent400(t *testing.T) {
 	e := echo.New()
 	e.POST("/api/webhooks/zitadel", wh.Handle)
 
-	payload := []byte(fmt.Sprintf(`{"event_type":"user.locked","aggregateID":"sub-1"}`))
+	payload := []byte(`{"event_type":"user.locked","aggregateID":"sub-1"}`)
 	rec := postWebhook(e, payload, signWebhook(t, payload))
 	assertErrCode(t, rec, http.StatusBadRequest, shared.CodeWebhookEventUnsupported)
 }
