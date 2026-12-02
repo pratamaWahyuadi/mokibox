@@ -1,5 +1,46 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), BELUM DEPLOY
+
+**State:** semua kode Chat E2EE + Marketplace + Live sudah di `main`
+(`109eb84`). **Belum ada yang di-deploy ke VPS.** Deploy dikerjakan zyone
+mengikuti issue **#105** (langkah + rollback + verifikasi).
+
+- **Review:** build/vet/test, `-race`, tes integrasi PG (DB sementara), dan
+  migrasi 001–018 di DB kosong lulus pada tumpukan penuh. Tidak dijalankan
+  oleh reviewer: tes browser, SSO Zitadel, RTMP→HLS→replay (butuh stack
+  penuh) — klaim zyone soal itu belum terverifikasi independen.
+- **Temuan & fix (di `main`):**
+  - `8e52cca` — host port RTMP prod **1935 → 11935**. 1935 dan
+    `127.0.0.1:8888` sudah dipakai tenant lain (`hl-backend-mediamtx-1`);
+    `LIVE_RTMP_PORT=11935` wajib di `.env` VPS.
+  - `8d94626` (#104) — port loopback `127.0.0.1:8182–8186` di
+    `docker-compose.ports.yml` (element 8182, tuwunel 8183, mediamtx
+    HLS 8184 / WHEP 8185 / playback 8186). Edge prod = aaPanel, hanya bisa
+    proxy ke loopback; 8888 tidak dipakai.
+- **Gotcha deploy:**
+  - Jangan `docker compose up -d` tanpa nama service: container `nginx`
+    (publish 80/443) ikut naik dan bentrok dengan aaPanel. Naikkan per
+    service: `tuwunel element mediamtx api-gateway transcoder-worker`.
+  - Perubahan `deploy/nginx/default.conf` tidak berlaku di prod; vhost
+    `chat.`/`live.` dibuat manual di aaPanel, dan vhost `api.` harus
+    menolak `/api/live/mediamtx/auth` (403).
+  - Migrasi 009–015, 017, 018 forward-only dan **tidak idempoten**: jalankan
+    tepat sekali, sebelum recreate gateway (016 sudah terpasang).
+  - Memori host ±2,4 GB tersedia; stack baru ±1,6 GB (batas). Pantau
+    `docker stats`.
+  - `scripts/zitadel-provision-prod.sh` masih default `ADMIN_PASS=Password1!`
+    (password bawaan repo): wajib set `ADMIN_PASS` eksplisit; default
+    sebaiknya dihapus (belum dikerjakan).
+  - Firewall cloud: buka `11935/tcp`, `8189/udp`, `8890/udp`.
+- **Insiden proses:** `gh pr merge --delete-branch` pada PR bertumpuk menutup
+  otomatis #99/#101/#102 (base-nya terhapus). Isinya masuk lewat **#103**
+  (tumpukan penuh → `main`). Lain kali: merge tanpa `--delete-branch`, atau
+  retarget PR anak ke `main` dulu.
+- **Terbuka:** D4 (RTMP plaintext, token TTL 12h) ditunda; callback
+  `mokibox_web` Zitadel masih domain lama (smoke butuh `SMOKE_REDIRECT_URI`);
+  Go 1.26 ditunda ke PR maintenance.
+
 ## Update 2026-11-30 — Element self-hosted + Replay/VOD
 
 - **Chat UI:** Element Web `v1.12.36` berjalan sebagai service compose
