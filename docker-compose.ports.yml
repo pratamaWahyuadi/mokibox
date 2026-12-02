@@ -3,6 +3,21 @@ services:
     ports:
       - "127.0.0.1:8180:8080"
 
+  # Loopback-only targets for the aaPanel edge (chat./live. vhosts).
+  # Host :8888 is already used by another tenant on the prod VPS, so
+  # these use 8182-8186. Nothing here is reachable from the internet.
+  element:
+    ports:
+      - "127.0.0.1:8182:80"      # Element Web  -> chat.mokibox.my.id/
+  tuwunel:
+    ports:
+      - "127.0.0.1:8183:8008"    # Matrix API   -> chat.mokibox.my.id/_matrix/
+  mediamtx:
+    ports:
+      - "127.0.0.1:8184:8888"    # HLS          -> live.mokibox.my.id/hls/
+      - "127.0.0.1:8185:8889"    # WebRTC WHEP  -> live.mokibox.my.id/
+      - "127.0.0.1:8186:9996"    # playback     -> live.mokibox.my.id/playback/
+
 # Pin subnet jaringan backend agar TRUSTED_PROXY_CIDRS stabil.
 # Lihat prompts/IMPL-A-... §Tahap 0 dan HANDOFF.md.
 networks:
