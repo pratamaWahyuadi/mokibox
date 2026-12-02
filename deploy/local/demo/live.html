@@ -10,6 +10,7 @@
  pre{background:#182430;padding:.7rem;border-radius:8px;overflow:auto;font-size:.8rem;max-height:200px}
  .pill{padding:.15rem .5rem;border-radius:6px;background:#1f6f43} .off{background:#5a3232}
  a{color:#4dd0e1} label{font-size:.85rem;color:#8fa3b3}
+ .err{color:#ff9f9f} button:disabled{opacity:.55;cursor:not-allowed}
 </style></head>
 <body>
  <h1>📡 Live Streaming</h1>
@@ -18,7 +19,7 @@
  <div class="row">
   <div class="col">
    <h3>1 · Siarkan</h3>
-   <button onclick="createStream()">Buat Stream Baru</button>
+   <button id="createStreamBtn" onclick="createStream()">Buat Stream Baru</button>
    <button onclick="startCamera()" class="gray">🎥 Mulai Live dari Kamera (WHIP)</button>
    <button onclick="startSynthetic()" class="gray">🎬 Demo Live tanpa Kamera</button>
    <button onclick="stopPublish()" class="gray">Hentikan Siaran</button>
@@ -47,24 +48,32 @@
  <script src="/demo/auth.js"></script>
  <script src="/demo/hls.min.js"></script>
  <script>
-  let stream=null, pc=null, camStream=null, hls=null, whepPC=null, hlsRetries=0, synthRAF=null, publishSeq=0, stopping=false, streamsByID={};
+  let stream=null, pc=null, camStream=null, hls=null, whepPC=null, hlsRetries=0, synthRAF=null, publishSeq=0, stopping=false, creating=false, streamsByID={};
   const LIVE="https://live.mokibox.my.id";
   function log(x){ el('log').textContent = (typeof x==='string'?x:JSON.stringify(x,null,1)) + "\n" + el('log').textContent; }
   function setWatch(on){ const w=el('watchinfo'); w.textContent=on?'🔴 TAYANG':'belum tayang'; w.className='pill '+(on?'':'off'); }
 
   async function createStream(){
-    if(!requireAuth())return;
-    stopPublish();
-    el('replay').removeAttribute('src'); el('replay').load();
-    const r = await api('/api/live/streams',{method:'POST',json:{title:'Live dari browser'}});
-    stream = r.data.stream; stream.publish_token = r.data.publish_token; stream.rtmp_url=r.data.rtmp_url;
-    el('publish').innerHTML =
-      '<p><b>Stream dibuat.</b></p>'+
-      '<label>RTMP URL (untuk OBS):</label><pre>'+esc(stream.rtmp_url)+'</pre>'+
-      '<label>Publish token (tempel di OBS: '+esc(stream.rtmp_url)+'?token=... ):</label><pre>'+esc(stream.publish_token)+'</pre>'+
-      '<label>WHIP URL (browser):</label><pre>'+esc(LIVE+'/'+stream.path+'/whip?token='+stream.publish_token)+'</pre>';
-    log('Stream dibuat: '+stream.path);
-    loadStreams();
+    if(!requireAuth()||creating)return;
+    const btn=el('createStreamBtn'), label=btn.textContent;
+    creating=true; btn.disabled=true; btn.textContent='⏳ Membuat stream…';
+    try{
+      stopPublish();
+      el('replay').removeAttribute('src'); el('replay').load();
+      const r = await api('/api/live/streams',{method:'POST',json:{title:'Live dari browser'}});
+      stream = r.data.stream; stream.publish_token = r.data.publish_token; stream.rtmp_url=r.data.rtmp_url;
+      el('publish').innerHTML =
+        '<p><b>Stream dibuat.</b></p>'+
+        '<label>RTMP URL (untuk OBS):</label><pre>'+esc(stream.rtmp_url)+'</pre>'+
+        '<label>Publish token (tempel di OBS: '+esc(stream.rtmp_url)+'?token=... ):</label><pre>'+esc(stream.publish_token)+'</pre>'+
+        '<label>WHIP URL (browser):</label><pre>'+esc(LIVE+'/'+stream.path+'/whip?token='+stream.publish_token)+'</pre>';
+      log('Stream dibuat: '+stream.path);
+      await loadStreams();
+    }catch(e){
+      log('Gagal membuat stream: '+e.message);
+    }finally{
+      creating=false; btn.disabled=false; btn.textContent=label;
+    }
   }
 
   // MediaMTX HLS only supports H264/H265/AV1/VP9. Browsers often offer
@@ -287,16 +296,20 @@
 
   async function loadStreams(){
     if(!token())return;
-    const r = await api('/api/live/streams?include_ended=true&limit=20');
-    streamsByID={};
-    r.data.streams.forEach(s=>{streamsByID[s.id]=s;});
-    const rows = r.data.streams.map(s=>
-      '<div style="padding:.4rem;border-bottom:1px solid #263646">'+
-      '<b>'+esc(s.title||s.path)+'</b> · <span class="pill '+(s.is_live?'':'off')+'">'+(s.is_live?'LIVE':'offline')+'</span>'+
-      ' · '+esc(s.status)+' <button class="gray" onclick="selectStream(\''+s.id+'\')">'+(s.status==='ended'?'▶ Replay':'Pilih / Tonton')+'</button></div>').join('');
-    el('list').innerHTML = rows||'<i>belum ada</i>';
-    const me = stream && r.data.streams.find(x=>x.id===stream.id);
-    if(me && me.status!=='ended') setWatch(me.is_live);
+    try{
+      const r = await api('/api/live/streams?include_ended=true&limit=20');
+      streamsByID={};
+      r.data.streams.forEach(s=>{streamsByID[s.id]=s;});
+      const rows = r.data.streams.map(s=>
+        '<div style="padding:.4rem;border-bottom:1px solid #263646">'+
+        '<b>'+esc(s.title||s.path)+'</b> · <span class="pill '+(s.is_live?'':'off')+'">'+(s.is_live?'LIVE':'offline')+'</span>'+
+        ' · '+esc(s.status)+' <button class="gray" onclick="selectStream(\''+s.id+'\')">'+(s.status==='ended'?'▶ Replay':'Pilih / Tonton')+'</button></div>').join('');
+      el('list').innerHTML = rows||'<i>belum ada</i>';
+      const me = stream && r.data.streams.find(x=>x.id===stream.id);
+      if(me && me.status!=='ended') setWatch(me.is_live);
+    }catch(e){
+      el('list').innerHTML='<i class="err">Gagal memuat stream: '+esc(e.message)+'</i>';
+    }
   }
 
   (async()=>{ if(token()){ try{const me=await api('/api/users/me');el('who').textContent=me.data.username;}catch(e){} loadStreams(); } })();
