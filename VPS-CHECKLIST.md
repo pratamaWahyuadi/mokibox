@@ -17,7 +17,7 @@ Siapkan sertifikat TLS pada path yang dipakai `deploy/nginx/default.conf`.
 Buka firewall:
 
 - `80/tcp`, `443/tcp` — HTTP/HTTPS
-- `1935/tcp` — RTMP ingest
+- `11935/tcp` — RTMP ingest (`LIVE_RTMP_PORT`; bukan 1935 karena sudah dipakai tenant lain di VPS)
 - `8189/udp` — WebRTC ICE
 - `8890/udp` — SRT
 

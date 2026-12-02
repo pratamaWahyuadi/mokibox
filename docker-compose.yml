@@ -155,7 +155,7 @@ services:
   # -------------------------------------------------
   # MediaMTX - live streaming ingest + delivery.
   #
-  # OBS (or any RTMP client) publishes to :1935 with a
+  # OBS (or any RTMP client) publishes to :${LIVE_RTMP_PORT:-11935} with a
   # short-lived token; MediaMTX validates it through the
   # api-gateway auth callback. Viewers get HLS (:8888) and
   # WebRTC (:8889) through the live.mokibox.my.id vhost.
@@ -178,7 +178,10 @@ services:
       - ./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
       - liverecordings:/recordings
     ports:
-      - "1935:1935"
+      # Host port is configurable: 1935 is already taken by another
+      # tenant on the production VPS (hl-backend-mediamtx), so prod
+      # publishes RTMP on 11935. Container-side stays 1935.
+      - "${LIVE_RTMP_PORT:-11935}:1935"
       - "8890:8890/udp"
       - "8189:8189/udp"
     expose:
@@ -246,7 +249,7 @@ services:
       MARKETPLACE_MODERATOR_USER_IDS: ${MARKETPLACE_MODERATOR_USER_IDS:-}
       LIVE_ENABLED:        ${LIVE_ENABLED:-false}
       LIVE_RTMP_HOST:      ${LIVE_RTMP_HOST:-live.mokibox.my.id}
-      LIVE_RTMP_PORT:      ${LIVE_RTMP_PORT:-1935}
+      LIVE_RTMP_PORT:      ${LIVE_RTMP_PORT:-11935}
       LIVE_PUBLIC_URL:     ${LIVE_PUBLIC_URL:-https://live.mokibox.my.id}
       LIVE_TOKEN_TTL:      ${LIVE_TOKEN_TTL:-12h}
       MEDIAMTX_API_URL:    ${MEDIAMTX_API_URL:-http://mediamtx:9997}
