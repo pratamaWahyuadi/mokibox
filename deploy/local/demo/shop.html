@@ -11,6 +11,9 @@
  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:.7rem}
  pre{background:#101a22;padding:.5rem;border-radius:6px;font-size:.75rem;max-height:140px;overflow:auto}
  a{color:#4dd0e1} .muted{color:#8fa3b3;font-size:.85rem}
+ .field{display:block;margin:.45rem 0}.field>span{display:block;margin-bottom:.15rem}
+ .required{color:#ff9f9f}.err{color:#ff9f9f}
+ button:disabled{opacity:.55;cursor:not-allowed}
 </style></head>
 <body>
  <h1>🛒 Shop / Marketplace</h1>
@@ -18,15 +21,24 @@
  <div class="row">
   <div class="col card">
    <h3>Buat Listing</h3>
-   <input id="title" placeholder="Judul (mis. Kamera Canon Bekas)">
-   <textarea id="desc" placeholder="Deskripsi"></textarea>
-   <select id="cat"><option value="electronics">Electronics</option><option value="vehicles">Vehicles</option><option value="home_living">Home & Living</option><option value="fashion">Fashion</option><option value="sports_hobbies">Sports & Hobbies</option><option value="baby_kids">Baby & Kids</option><option value="books_media">Books & Media</option><option value="other">Other</option></select>
-   <input id="price" type="number" placeholder="Harga (IDR)">
-   <input id="city" placeholder="Kota (mis. Jakarta)">
-   <select id="cond"><option value="new">new</option><option value="like_new">like_new</option><option value="good" selected>good</option><option value="fair">fair</option></select>
-   <label class="muted">Foto (opsional): <input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
-   <button onclick="createListing()">Buat Listing + Upload Foto</button>
+   <form id="createForm" novalidate onsubmit="createListing(event)">
+   <label class="field"><span>Judul <b class="required">*</b></span>
+    <input id="title" required maxlength="120" placeholder="Judul (mis. Kamera Canon Bekas)"></label>
+   <label class="field"><span>Deskripsi <b class="required">*</b></span>
+    <textarea id="desc" required maxlength="5000" placeholder="Deskripsi barang, kondisi, kelengkapan…"></textarea></label>
+   <label class="field"><span>Kategori <b class="required">*</b></span>
+    <select id="cat" required><option value="electronics">Electronics</option><option value="vehicles">Vehicles</option><option value="home_living">Home &amp; Living</option><option value="fashion">Fashion</option><option value="sports_hobbies">Sports &amp; Hobbies</option><option value="baby_kids">Baby &amp; Kids</option><option value="books_media">Books &amp; Media</option><option value="other">Other</option></select></label>
+   <label class="field"><span>Harga (IDR) <b class="required">*</b></span>
+    <input id="price" type="number" min="1" step="1" required placeholder="Harga (IDR)"></label>
+   <label class="field"><span>Kota <b class="required">*</b></span>
+    <input id="city" required maxlength="100" placeholder="Kota (mis. Jakarta)"></label>
+   <label class="field"><span>Kondisi <b class="required">*</b></span>
+    <select id="cond" required><option value="new">new</option><option value="like_new">like_new</option><option value="good" selected>good</option><option value="fair">fair</option></select></label>
+   <label class="field muted">Foto (opsional): <input id="photo" type="file" accept="image/png,image/jpeg,image/webp"></label>
+   <p class="muted"><b class="required">*</b> wajib diisi. Foto boleh kosong.</p>
+   <button id="createBtn" type="submit">Buat Listing + Upload Foto</button>
    <pre id="createLog"></pre>
+   </form>
   </div>
   <div class="col">
    <h3>Browse</h3>
@@ -40,59 +52,108 @@
  <script src="/demo/auth.js"></script>
  <script>
   function log(x){el('log').textContent=(typeof x==='string'?x:JSON.stringify(x))+"\n"+el('log').textContent;}
-  function clog(x){el('createLog').textContent=typeof x==='string'?x:JSON.stringify(x,null,1);}
+  function clog(x){
+    const line=typeof x==='string'?x:JSON.stringify(x,null,1);
+    el('createLog').textContent=el('createLog').textContent ? el('createLog').textContent+"\n"+line : line;
+  }
 
-  async function createListing(){
-    if(!requireAuth())return;
-    const body={title:el('title').value,description:el('desc').value,category:el('cat').value,
-      price_idr:parseInt(el('price').value||'0'),city:el('city').value,condition:el('cond').value};
-    const r = await api('/api/marketplace/listings',{method:'POST',json:body});
-    const listing = r.data; clog('Listing dibuat: '+listing.id);
-    const f = el('photo').files[0];
-    if(f){
-      const intent = await api('/api/marketplace/listings/'+listing.id+'/images/upload-intent',{method:'POST',json:{content_type:f.type,size_bytes:f.size}});
-      const d = intent.data;
-      const put = await fetch(d.upload_url,{method:'PUT',headers:{'Content-Type':f.type},body:f});
-      if(!put.ok){clog('Upload foto gagal: HTTP '+put.status);return;}
-      const conf = await api('/api/marketplace/listings/'+listing.id+'/images/'+d.image_id+'/confirm',{method:'POST'});
-      clog('Foto ter-upload & terkonfirmasi. URL:\n'+conf.data.url);
+  function listingErrors(body){
+    const errs=[];
+    if(!body.title)errs.push('title: title is required');
+    if(!body.description)errs.push('description: description is required');
+    if(!Number.isFinite(body.price_idr)||body.price_idr<=0)errs.push('price_idr: price_idr must be greater than 0');
+    if(!body.city)errs.push('city: city is required');
+    return errs;
+  }
+
+  async function createListing(ev){
+    if(ev)ev.preventDefault();
+    if(!requireAuth()||createBusy)return;
+    const body={title:el('title').value.trim(),description:el('desc').value.trim(),category:el('cat').value,
+      price_idr:Number(el('price').value),city:el('city').value.trim(),condition:el('cond').value};
+    const errs=listingErrors(body);
+    if(errs.length){el('createLog').textContent='❌ '+errs.join('; ')+'.';return;}
+    const btn=el('createBtn'), label=btn.textContent;
+    createBusy=true;
+    el('createLog').textContent='';
+    btn.disabled=true; btn.textContent='⏳ Memproses…';
+    try{
+      let listing;
+      try{
+        const r=await api('/api/marketplace/listings',{method:'POST',json:body});
+        listing=r.data;
+        clog('✅ Listing dibuat: '+listing.id);
+      }catch(e){
+        clog('❌ Gagal membuat listing: '+e.message);
+        return;
+      }
+      const f=el('photo').files[0];
+      if(f){
+        try{
+          const intent = await api('/api/marketplace/listings/'+listing.id+'/images/upload-intent',{method:'POST',json:{content_type:f.type,size_bytes:f.size}});
+          const d = intent.data;
+          const put = await fetch(d.upload_url,{method:'PUT',headers:{'Content-Type':f.type},body:f});
+          if(!put.ok)throw new Error('Upload foto gagal: HTTP '+put.status);
+          const conf = await api('/api/marketplace/listings/'+listing.id+'/images/'+d.image_id+'/confirm',{method:'POST'});
+          clog('✅ Foto ter-upload & terkonfirmasi. URL:\n'+conf.data.url);
+        }catch(e){
+          clog('⚠️ Listing tetap dibuat, tetapi upload foto gagal: '+e.message);
+        }
+      }
+      if(await browse())clog('✅ Selesai. Daftar Browse sudah diperbarui.');
+      else clog('⚠️ Listing dibuat, tetapi daftar Browse gagal dimuat.');
+    }finally{
+      createBusy=false; btn.disabled=false; btn.textContent=label;
     }
-    browse();
   }
 
-  async function favorite(id){ await api('/api/marketplace/listings/'+id+'/favorite',{method:'POST'}); browse(); }
+  async function favorite(id){
+    try{await api('/api/marketplace/listings/'+id+'/favorite',{method:'POST'});await browse();}
+    catch(e){log('Favorite gagal: '+e.message);}
+  }
   async function contact(id){
-    const r = await api('/api/marketplace/listings/'+id+'/contact',{method:'POST'});
-    log('Contact grant dibuat. seller_user_id='+r.data.seller_user_id+' — sekarang Anda bisa chat penjual (E2EE) tanpa follow. Lihat halaman Chat.');
-    alert('Contact seller berhasil! Sekarang Anda bisa DM penjual (E2EE). Buka halaman Chat untuk mencoba.');
+    try{
+      const r = await api('/api/marketplace/listings/'+id+'/contact',{method:'POST'});
+      log('Contact grant dibuat. seller_user_id='+r.data.seller_user_id+' — sekarang Anda bisa chat penjual (E2EE) tanpa follow. Lihat halaman Chat.');
+      alert('Contact seller berhasil! Sekarang Anda bisa DM penjual (E2EE). Buka halaman Chat untuk mencoba.');
+    }catch(e){
+      log('Contact gagal: '+e.message);
+      alert('Contact seller gagal: '+e.message);
+    }
   }
 
-  let browseTimer = null, browseSeq = 0;
+  let browseTimer = null, browseSeq = 0, createBusy = false;
   function browseSoon(){
     clearTimeout(browseTimer);
     browseTimer = setTimeout(browse, 300);
   }
   async function browse(){
-    if(!token())return;
+    if(!token())return false;
     clearTimeout(browseTimer);
     const seq = ++browseSeq;
     const p = new URLSearchParams();
     if(el('q').value)p.set('q',el('q').value);
     if(el('fcity').value)p.set('city',el('fcity').value);
-    const r = await api('/api/marketplace/listings?'+p.toString());
-    // Ignore an older response that arrived after a newer filter request.
-    if(seq !== browseSeq) return;
-    const items = r.data||[];
-    el('results').innerHTML = items.map(s=>
-      '<div class="card">'+
-      (s.images&&s.images[0]?'<img class="thumb" src="'+esc(s.images[0].url)+'" onerror="this.style.display=\'none\'">':'')+
-      '<b>'+esc(s.title)+'</b><br>'+
-      '<span class="muted">'+esc(s.category.name)+' · '+esc(s.city)+' · '+esc(s.condition)+'</span><br>'+
-      '<b>Rp '+Number(s.price_idr).toLocaleString('id-ID')+'</b><br>'+
-      '<span class="muted">oleh '+esc(s.seller.username)+'</span><br>'+
-      '<button class="gray" onclick="favorite(\''+s.id+'\')">♥ Favorite</button>'+
-      '<button onclick="contact(\''+s.id+'\')">💬 Contact Seller</button>'+
-      '</div>').join('') || '<i class="muted">tidak ada hasil</i>';
+    try{
+      const r = await api('/api/marketplace/listings?'+p.toString());
+      // Ignore an older response that arrived after a newer filter request.
+      if(seq !== browseSeq) return true;
+      const items = r.data||[];
+      el('results').innerHTML = items.map(s=>
+        '<div class="card">'+
+        (s.images&&s.images[0]?'<img class="thumb" src="'+esc(s.images[0].url)+'" onerror="this.style.display=\'none\'">':'')+
+        '<b>'+esc(s.title)+'</b><br>'+
+        '<span class="muted">'+esc(s.category.name)+' · '+esc(s.city)+' · '+esc(s.condition)+'</span><br>'+
+        '<b>Rp '+Number(s.price_idr).toLocaleString('id-ID')+'</b><br>'+
+        '<span class="muted">oleh '+esc(s.seller.username)+'</span><br>'+
+        '<button class="gray" onclick="favorite(\''+s.id+'\')">♥ Favorite</button>'+
+        '<button onclick="contact(\''+s.id+'\')">💬 Contact Seller</button>'+
+        '</div>').join('') || '<i class="muted">tidak ada hasil</i>';
+      return true;
+    }catch(e){
+      if(seq === browseSeq)el('results').innerHTML='<i class="err">Gagal memuat listing: '+esc(e.message)+'</i>';
+      return false;
+    }
   }
 
   (async()=>{ if(token()){ try{const me=await api('/api/users/me');el('who').textContent=me.data.username;}catch(e){} browse(); } })();

@@ -87,6 +87,30 @@ async function finishLogin() {
   location.href = sessionStorage.getItem("mb_return") || "/demo/";
 }
 
+// Turn the API error envelope into a message a demo user can act on.
+// The backend puts field failures in error.details; dropping them made a
+// missing description look like a generic "request body failed validation".
+function apiError(data, status) {
+  // The gateway wraps failures in {error:{...}}, but accept a flat body too so
+  // an older proxy or a non-gateway response still produces a usable message.
+  const err = (data && typeof data === "object" && (data.error || data)) || {};
+  const base = (err && err.message) || (err && err.code) || ("HTTP " + status);
+  const raw = err && (Array.isArray(err.details) ? err.details : (err.details ? [err.details] : []));
+  const details = (raw || []).map((d) => {
+    if (d && typeof d === "object") {
+      return (d.field ? d.field + ": " : "") + (d.message || JSON.stringify(d));
+    }
+    return String(d);
+  }).filter(Boolean);
+  let message = details.length ? base + " (" + details.join("; ") + ")" : base;
+  if (status === 429) message = "Terlalu cepat, coba lagi sebentar. " + message;
+  const e = new Error(message);
+  e.status = status;
+  if (err && err.code) e.code = err.code;
+  if (err && err.details) e.details = err.details;
+  return e;
+}
+
 // Authenticated API call against the gateway.
 async function api(path, opts = {}) {
   const t = token();
@@ -99,7 +123,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, Object.assign({}, opts, { headers }));
   const text = await r.text();
   let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!r.ok) throw new Error((data && data.error && data.error.message) || (data && data.error && data.error.code) || ("HTTP " + r.status));
+  if (!r.ok) throw apiError(data, r.status);
   return data;
 }
 function requireAuth() {
