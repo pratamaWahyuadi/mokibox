@@ -103,7 +103,15 @@ function apiError(data, status) {
     return String(d);
   }).filter(Boolean);
   let message = details.length ? base + " (" + details.join("; ") + ")" : base;
-  if (status === 429) message = "Terlalu cepat, coba lagi sebentar. " + message;
+  if (status === 429) {
+    // The gateway uses RATE_LIMITED for both its burst limiter and the daily
+    // marketplace quota, so the message is the only distinguishing signal.
+    if (/listing quota/i.test(base)) {
+      message = "Batas listing harian tercapai (maks. 20 per 24 jam).";
+    } else {
+      message = "Terlalu cepat, coba lagi sebentar. " + message;
+    }
+  }
   const e = new Error(message);
   e.status = status;
   if (err && err.code) e.code = err.code;
