@@ -1,14 +1,17 @@
 // Command backfill_hashtags re-parses every video description
-// through the canonical hashtag parser and rewrites the
+// through the canonical hashtag parser and reconciles the
 // video_hashtags junction (issue #110).
 //
 // It exists because the hashtag write path was added to
 // POST /api/videos/confirm after videos already existed. The
 // confirm path keeps new rows in sync; this tool covers the
-// rows that predate it. It is safe to re-run: each video's
-// links are deleted and rebuilt inside one transaction, so a
-// crashed or interrupted run leaves every video either fully
-// linked or untouched.
+// rows that predate it. It is safe to re-run: for each video the
+// desired tag set (parsed caption) is diffed against the
+// existing links and ONLY the difference is written (missing
+// links inserted, stale links deleted) inside one transaction,
+// so a crashed or interrupted run leaves every video either
+// fully reconciled or untouched, and a second run writes
+// nothing.
 //
 // Usage:
 //
@@ -17,7 +20,7 @@
 //
 // Flags:
 //
-//	-dry-run     parse and report only; write nothing
+//	-dry-run     parse, diff and report only; write nothing
 //	-batch       rows fetched per page (default 500)
 //	-limit       stop after N videos; 0 = all
 //
@@ -86,14 +89,20 @@ func main() {
 		"videos", stats.videos,
 		"tags", stats.tags,
 		"links", stats.links,
+		"links_added", stats.added,
+		"links_removed", stats.removed,
+		"videos_changed", stats.changed,
 		"dry_run", *dryRun,
 	)
 }
 
 type stats struct {
-	videos int
-	tags   int
-	links  int
+	videos  int
+	tags    int // desired tags parsed from captions
+	links   int // desired links (equals tags; kept for log continuity)
+	added   int // links inserted (or that would be, in dry-run)
+	removed int // links deleted (or that would be, in dry-run)
+	changed int // videos with at least one added/removed link
 }
 
 // run walks videos in primary-key order so the keyset pagination
@@ -143,15 +152,18 @@ func run(ctx context.Context, sqlDB *sql.DB, q *db.Queries, dryRun bool, batch, 
 			tags := hashtag.Extract(v.description)
 			out.videos++
 			out.tags += len(tags)
-			if dryRun {
-				out.links += len(tags)
-				if len(tags) > 0 {
-					slog.Info("backfill-hashtags: would link", "video_id", v.id, "tags", tags)
+			out.links += len(tags)
+			added, removed, err := syncVideo(ctx, sqlDB, q, v.id, tags, dryRun)
+			if err != nil {
+				return out, fmt.Errorf("sync video %s: %w", v.id, err)
+			}
+			out.added += added
+			out.removed += removed
+			if added+removed > 0 {
+				out.changed++
+				if dryRun {
+					slog.Info("backfill-hashtags: would change", "video_id", v.id, "add", added, "remove", removed)
 				}
-			} else if err := relinkVideo(ctx, sqlDB, q, v.id, tags); err != nil {
-				return out, fmt.Errorf("relink video %s: %w", v.id, err)
-			} else {
-				out.links += len(tags)
 			}
 
 			if limit > 0 && out.videos >= limit {
@@ -165,13 +177,49 @@ func run(ctx context.Context, sqlDB *sql.DB, q *db.Queries, dryRun bool, batch, 
 	}
 }
 
-// relinkVideo replaces one video's links atomically. Delete +
-// re-insert (rather than upsert-only) is what makes a re-run
-// converge after the caption changed or a tag was removed.
-func relinkVideo(ctx context.Context, sqlDB *sql.DB, q *db.Queries, videoID uuid.UUID, tags []string) error {
+// linkDiff computes what must change so a video's links equal
+// the desired tag set: names to link (sorted, so tag rows are
+// locked in the same order as the confirm path) and the ids of
+// links whose tag is no longer in the caption.
+func linkDiff(existing []db.ListVideoHashtagLinksRow, desired []string) (missing []string, staleIDs []uuid.UUID) {
+	want := make(map[string]struct{}, len(desired))
+	for _, name := range desired {
+		want[name] = struct{}{}
+	}
+	have := make(map[string]struct{}, len(existing))
+	for _, l := range existing {
+		have[l.Name] = struct{}{}
+		if _, ok := want[l.Name]; !ok {
+			staleIDs = append(staleIDs, l.HashtagID)
+		}
+	}
+	for name := range want {
+		if _, ok := have[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	slices.Sort(missing)
+	return missing, staleIDs
+}
+
+// syncVideo reconciles one video's links with its parsed tags
+// and returns how many links were added and removed. It writes
+// only the difference, so a video that is already correct costs
+// one read and no writes. With dryRun it reads and reports the
+// difference without writing.
+func syncVideo(ctx context.Context, sqlDB *sql.DB, q *db.Queries, videoID uuid.UUID, tags []string, dryRun bool) (added, removed int, err error) {
+	if dryRun {
+		existing, err := q.ListVideoHashtagLinks(ctx, videoID)
+		if err != nil {
+			return 0, 0, fmt.Errorf("list links: %w", err)
+		}
+		missing, stale := linkDiff(existing, tags)
+		return len(missing), len(stale), nil
+	}
+
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	committed := false
 	defer func() {
@@ -181,28 +229,39 @@ func relinkVideo(ctx context.Context, sqlDB *sql.DB, q *db.Queries, videoID uuid
 	}()
 
 	qtx := q.WithTx(tx)
-	if err := qtx.DeleteVideoHashtags(ctx, videoID); err != nil {
-		return fmt.Errorf("delete links: %w", err)
+	existing, err := qtx.ListVideoHashtagLinks(ctx, videoID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list links: %w", err)
 	}
-	// Sorted upsert order keeps lock acquisition consistent
-	// with the confirm path (and with concurrent backfills).
-	tags = slices.Clone(tags)
-	slices.Sort(tags)
-	for _, name := range tags {
+	missing, stale := linkDiff(existing, tags)
+
+	if len(stale) > 0 {
+		n, err := qtx.DeleteVideoHashtagLinks(ctx, db.DeleteVideoHashtagLinksParams{
+			VideoID:    videoID,
+			HashtagIds: stale,
+		})
+		if err != nil {
+			return 0, 0, fmt.Errorf("delete stale links: %w", err)
+		}
+		removed = int(n)
+	}
+	// missing is sorted: same lock order as the confirm path.
+	for _, name := range missing {
 		tag, err := qtx.UpsertHashtag(ctx, name)
 		if err != nil {
-			return fmt.Errorf("upsert %q: %w", name, err)
+			return 0, 0, fmt.Errorf("upsert %q: %w", name, err)
 		}
 		if err := qtx.InsertVideoHashtag(ctx, db.InsertVideoHashtagParams{
 			VideoID:   videoID,
 			HashtagID: tag.ID,
 		}); err != nil {
-			return fmt.Errorf("link %q: %w", name, err)
+			return 0, 0, fmt.Errorf("link %q: %w", name, err)
 		}
+		added++
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
+		return 0, 0, fmt.Errorf("commit: %w", err)
 	}
 	committed = true
-	return nil
+	return added, removed, nil
 }

@@ -34,10 +34,22 @@ INSERT INTO video_hashtags (video_id, hashtag_id)
 VALUES ($1, $2)
 ON CONFLICT DO NOTHING;
 
--- name: DeleteVideoHashtags :exec
--- Used by the backfill tool before re-linking a video so a
--- re-run is idempotent.
-DELETE FROM video_hashtags WHERE video_id = $1;
+-- name: ListVideoHashtagLinks :many
+-- Current links of one video with the tag name, so the backfill
+-- tool can diff against the parsed caption and write only the
+-- rows that differ.
+SELECT h.id AS hashtag_id, h.name
+FROM video_hashtags vh
+JOIN hashtags h ON h.id = vh.hashtag_id
+WHERE vh.video_id = $1
+ORDER BY h.name;
+
+-- name: DeleteVideoHashtagLinks :execrows
+-- Removes the given links of one video (backfill diff: links
+-- whose tag is no longer in the caption).
+DELETE FROM video_hashtags
+WHERE video_id = $1
+  AND hashtag_id = ANY(sqlc.arg('hashtag_ids')::uuid[]);
 
 -- name: GetHashtagByName :one
 SELECT *

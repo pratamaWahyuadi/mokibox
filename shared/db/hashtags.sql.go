@@ -43,15 +43,25 @@ func (q *Queries) CountVisibleVideosByHashtag(ctx context.Context, arg CountVisi
 	return videos_count, err
 }
 
-const deleteVideoHashtags = `-- name: DeleteVideoHashtags :exec
-DELETE FROM video_hashtags WHERE video_id = $1
+const deleteVideoHashtagLinks = `-- name: DeleteVideoHashtagLinks :execrows
+DELETE FROM video_hashtags
+WHERE video_id = $1
+  AND hashtag_id = ANY($2::uuid[])
 `
 
-// Used by the backfill tool before re-linking a video so a
-// re-run is idempotent.
-func (q *Queries) DeleteVideoHashtags(ctx context.Context, videoID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, deleteVideoHashtags, videoID)
-	return err
+type DeleteVideoHashtagLinksParams struct {
+	VideoID    uuid.UUID   `json:"video_id"`
+	HashtagIds []uuid.UUID `json:"hashtag_ids"`
+}
+
+// Removes the given links of one video (backfill diff: links
+// whose tag is no longer in the caption).
+func (q *Queries) DeleteVideoHashtagLinks(ctx context.Context, arg DeleteVideoHashtagLinksParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteVideoHashtagLinks, arg.VideoID, pq.Array(arg.HashtagIds))
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const getHashtagByName = `-- name: GetHashtagByName :one
@@ -127,6 +137,45 @@ func (q *Queries) ListTrendingHashtags(ctx context.Context, arg ListTrendingHash
 	for rows.Next() {
 		var i ListTrendingHashtagsRow
 		if err := rows.Scan(&i.Name, &i.VideosCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVideoHashtagLinks = `-- name: ListVideoHashtagLinks :many
+SELECT h.id AS hashtag_id, h.name
+FROM video_hashtags vh
+JOIN hashtags h ON h.id = vh.hashtag_id
+WHERE vh.video_id = $1
+ORDER BY h.name
+`
+
+type ListVideoHashtagLinksRow struct {
+	HashtagID uuid.UUID `json:"hashtag_id"`
+	Name      string    `json:"name"`
+}
+
+// Current links of one video with the tag name, so the backfill
+// tool can diff against the parsed caption and write only the
+// rows that differ.
+func (q *Queries) ListVideoHashtagLinks(ctx context.Context, videoID uuid.UUID) ([]ListVideoHashtagLinksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listVideoHashtagLinks, videoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVideoHashtagLinksRow{}
+	for rows.Next() {
+		var i ListVideoHashtagLinksRow
+		if err := rows.Scan(&i.HashtagID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
