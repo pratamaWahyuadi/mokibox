@@ -25,6 +25,16 @@ getent hosts api.mokibox.my.id
 > Tanpa langkah ini, browser akan membuka situs production (VPS), bukan demo
 > lokal.
 
+### a2. Buat sertifikat lokal (sekali saja, bila `deploy/local/certs/` belum ada)
+
+```bash
+bash scripts/local/make-certs.sh
+```
+
+Script membuat CA proyek + sertifikat untuk `api.`, `auth.`, `chat.`, `live.`,
+dan `minio.mokibox.my.id` (butuh `mkcert` terpasang). Folder `deploy/local/certs/`
+di-ignore git.
+
 ### b. Percayai sertifikat lokal (CA proyek)
 
 Sertifikat demo ditandatangani oleh CA di `deploy/local/certs/ca/rootCA.pem`.
@@ -46,7 +56,7 @@ Jika tidak ingin memakai script, impor manual di Firefox:
 1. Buka **Settings → Privacy & Security → Certificates → View Certificates**.
 2. Tab **Authorities → Import**.
 3. Tekan **Ctrl+L**, tempel:
-   `/home/rian/Unduhan/mokibox-main/deploy/local/certs/ca/rootCA.pem`
+   `<folder-proyek>/deploy/local/certs/ca/rootCA.pem`
    lalu Enter.
 4. Centang **Trust this CA to identify websites** → OK.
 5. Tutup semua jendela Firefox dan buka lagi.
@@ -247,7 +257,7 @@ Server hanya menyimpan ciphertext; kunci privat tidak pernah dikirim ke server.
 | Gejala | Penyebab / solusi |
 |--------|-------------------|
 | Halaman membuka situs production/VPS | `/etc/hosts` belum diarahkan. Jalankan `sudo bash scripts/local/hosts.sh add`, cek `getent hosts api.mokibox.my.id`. |
-| Peringatan sertifikat | CA belum dipercaya. Jalankan `./.tools/bin/mkcert -install`, restart browser; Firefox import manual (langkah 1b). |
+| Peringatan sertifikat | CA belum dipercaya. Jalankan `bash scripts/local/trust-ca.sh`, restart browser; Firefox import manual (langkah 1b). |
 | Login error `redirect_uri` | Redirect URI app Zitadel tidak cocok. Jalankan `bash scripts/local/zitadel-provision.sh` (idempoten; tidak merotasi secret web). |
 | Chat SSO 500 | Callback Tuwunel salah. Pastikan `docker-compose.local.yml` memakai `/_matrix/client/unstable/login/sso/callback/...`, lalu `docker compose ... up -d --force-recreate tuwunel`. |
 | Chat “Room belum siap” | Jalankan `bash scripts/local/chat-room-provision.sh`, lalu refresh halaman. |
