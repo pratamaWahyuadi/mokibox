@@ -14,7 +14,7 @@ USER="${1:-test1}"; PASS="${2:-MokiTest1-A}"
 C=(curl -sS --cacert "$CA" --resolve "auth.mokibox.my.id:443:127.0.0.1")
 J() { python3 -c "import sys,json;print(json.load(sys.stdin).get('$1',''))"; }
 
-LCPAT=$(docker run --rm -v zitadel_zitadel-bootstrap:/bs alpine cat /bs/login-client.pat)
+LCPAT=$(docker run --rm -v "${ZITADEL_BOOTSTRAP_VOLUME:-zitadel_zitadel-bootstrap}:/bs" alpine cat /bs/login-client.pat)
 
 loc=$("${C[@]}" -o /dev/null -w '%{redirect_url}' \
   "$AUTH/oauth/v2/authorize?client_id=$CLIENT_ID&response_type=code&scope=openid+profile&redirect_uri=$(printf %s "$REDIRECT_URI" | sed 's|/|%2F|g;s|:|%3A|g')&state=local")

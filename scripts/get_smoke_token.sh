@@ -10,7 +10,7 @@ AUTH="$ZITADEL_ISSUER_URL"
 REDIRECT_URI="$API_BASE_URL/callback"
 
 # login-client PAT from the zitadel bootstrap volume
-LCPAT=$(docker run --rm -v zitadel_zitadel-bootstrap:/bs alpine cat /bs/login-client.pat 2>/dev/null)
+LCPAT=$(docker run --rm -v "${ZITADEL_BOOTSTRAP_VOLUME:-zitadel_zitadel-bootstrap}:/bs" alpine cat /bs/login-client.pat 2>/dev/null)
 [[ -z "$LCPAT" ]] && { echo "FATAL: cannot read login-client PAT"; exit 1; }
 
 # headless login for test1
