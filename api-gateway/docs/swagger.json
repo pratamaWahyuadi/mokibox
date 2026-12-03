@@ -59,6 +59,10 @@
     {
       "name": "Live",
       "description": "Live streaming via MediaMTX (enabled by LIVE_ENABLED). RTMP publish is authenticated; list/detail/playback are public."
+    },
+    {
+      "name": "Hashtags",
+      "description": "Hashtag read surface (auth OPTIONAL). Every route returns 404 NOT_FOUND while HASHTAGS_ENABLED=false."
     }
   ],
   "security": [
@@ -3521,6 +3525,195 @@
           }
         }
       }
+    },
+    "/api/hashtags/search": {
+      "get": {
+        "tags": [
+          "Hashtags"
+        ],
+        "operationId": "searchHashtags",
+        "summary": "Autocomplete hashtags by prefix, ordered by visible video count.",
+        "description": "Prefix match on the canonical name; LIKE wildcards are escaped. Auth is OPTIONAL: anonymous callers see public videos only; a valid Bearer token additionally counts/lists the viewer's own videos and private accounts they follow. Returns 404 NOT_FOUND when HASHTAGS_ENABLED=false.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HashtagSearchQ"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [HashtagSummary]; pagination.next_cursor is always null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagListPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/hashtags/trending": {
+      "get": {
+        "tags": [
+          "Hashtags"
+        ],
+        "operationId": "getTrendingHashtags",
+        "summary": "Top hashtags by visible video count in the last 24 hours.",
+        "description": "Cached for 60 seconds per viewer scope. Auth is OPTIONAL: anonymous callers see public videos only; a valid Bearer token additionally counts/lists the viewer's own videos and private accounts they follow. Returns 404 NOT_FOUND when HASHTAGS_ENABLED=false.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [HashtagSummary]; pagination.next_cursor is always null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagListPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/hashtags/{name}": {
+      "get": {
+        "tags": [
+          "Hashtags"
+        ],
+        "operationId": "getHashtag",
+        "summary": "Hashtag metadata: canonical name and number of visible videos.",
+        "description": "404 also when the tag does not exist. videos_count is cached for 60 seconds per viewer scope. Auth is OPTIONAL: anonymous callers see public videos only; a valid Bearer token additionally counts/lists the viewer's own videos and private accounts they follow. Returns 404 NOT_FOUND when HASHTAGS_ENABLED=false.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HashtagName"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "{data: HashtagSummary}",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/hashtags/{name}/videos": {
+      "get": {
+        "tags": [
+          "Hashtags"
+        ],
+        "operationId": "listHashtagVideos",
+        "summary": "Cursor-paginated videos linked to the hashtag, newest first.",
+        "description": "Ordered by (created_at DESC, id DESC); cursor is base64url of `<RFC3339Nano>|<uuid>`; a next_cursor is emitted only on full pages. Each VideoObject carries an always-array `hashtags`. Auth is OPTIONAL: anonymous callers see public videos only; a valid Bearer token additionally counts/lists the viewer's own videos and private accounts they follow. Returns 404 NOT_FOUND when HASHTAGS_ENABLED=false.",
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/HashtagName"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [VideoObject]",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagVideosPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3673,6 +3866,27 @@
         "schema": {
           "type": "string",
           "format": "uuid"
+        }
+      },
+      "HashtagName": {
+        "name": "name",
+        "in": "path",
+        "required": true,
+        "description": "Hashtag name without '#'; trimmed and lowercased server-side; 1-100 letters, digits or underscores.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      },
+      "HashtagSearchQ": {
+        "name": "q",
+        "in": "query",
+        "required": false,
+        "description": "Hashtag prefix (without '#'); trimmed and lowercased. Empty, over-long or containing non-tag characters yields an empty list (never 400), so autocomplete does not error while typing.",
+        "schema": {
+          "type": "string",
+          "maxLength": 100
         }
       }
     },
@@ -3961,6 +4175,13 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserSummary"
+          },
+          "hashtags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Canonical (lowercase, '#'-less) hashtag names linked to the video. Always an array; empty when none."
           }
         },
         "required": [
@@ -3979,7 +4200,8 @@
           "hls_playlist_url",
           "liked_by_me",
           "is_owner",
-          "user"
+          "user",
+          "hashtags"
         ]
       },
       "UserVideoItem": {
@@ -5832,6 +6054,97 @@
             "maxLength": 1000
           }
         }
+      },
+      "HashtagSummary": {
+        "type": "object",
+        "description": "A canonical hashtag with the number of videos visible to the caller.",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lowercase, without '#'; 1-100 letters, digits or underscores."
+          },
+          "videos_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "videos_count"
+        ]
+      },
+      "HashtagListPage": {
+        "type": "object",
+        "description": "shared.RespondList shape: {\"data\": [HashtagSummary...], \"pagination\": {\"next_cursor\": null}}. next_cursor is always null (not cursor-paginated).",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HashtagSummary"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "HashtagVideosPage": {
+        "type": "object",
+        "description": "shared.RespondList shape: {\"data\": [VideoObject...], \"pagination\": {\"next_cursor\": \"<opaque>\"|null}}. next_cursor is emitted only on full pages.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoObject"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "next_cursor": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "next_cursor"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "HashtagResponse": {
+        "type": "object",
+        "description": "shared.RespondOK shape: {\"data\": HashtagSummary}.",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/HashtagSummary"
+          }
+        },
+        "required": [
+          "data"
+        ]
       }
     },
     "responses": {
