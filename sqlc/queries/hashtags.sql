@@ -14,20 +14,20 @@
 -- =====================================================
 
 -- name: UpsertHashtag :one
--- Insert-or-return without a no-op UPDATE: ON CONFLICT DO
--- NOTHING avoids dead tuples on a hot tag, and the UNION
--- returns the existing row in the same round trip. The name is
--- already canonical (lowercase, NFC) when it reaches here.
-WITH inserted AS (
-    INSERT INTO hashtags (name)
-    VALUES ($1)
-    ON CONFLICT (name) DO NOTHING
-    RETURNING *
-)
-SELECT * FROM inserted
-UNION ALL
-SELECT * FROM hashtags WHERE name = $1
-LIMIT 1;
+-- Insert-or-return in one statement. The previous form
+-- (ON CONFLICT DO NOTHING + UNION ALL SELECT) returned ZERO rows
+-- under READ COMMITTED when another transaction inserted the
+-- same name and committed after this statement took its
+-- snapshot: the conflict skipped the insert, but the SELECT
+-- could not see the new row. DO UPDATE always yields a row (it
+-- waits for the concurrent inserter, then returns the committed
+-- tuple). The no-op SET leaves a dead tuple per call on a hot
+-- tag; autovacuum handles that and the table is small. The name
+-- is already canonical (lowercase, NFC) when it reaches here.
+INSERT INTO hashtags (name)
+VALUES ($1)
+ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+RETURNING id, name, created_at;
 
 -- name: InsertVideoHashtag :exec
 INSERT INTO video_hashtags (video_id, hashtag_id)

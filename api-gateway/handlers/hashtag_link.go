@@ -24,7 +24,7 @@ import (
 // hashtagLinkStore is the subset of the tx-bound sqlc querier
 // needed to persist the parsed tags.
 type hashtagLinkStore interface {
-	UpsertHashtag(ctx context.Context, name string) (db.UpsertHashtagRow, error)
+	UpsertHashtag(ctx context.Context, name string) (db.Hashtag, error)
 	InsertVideoHashtag(ctx context.Context, arg db.InsertVideoHashtagParams) error
 }
 
