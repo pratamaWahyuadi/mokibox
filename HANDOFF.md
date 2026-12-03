@@ -43,7 +43,52 @@ PR #114, #115, #116 sudah di-merge ke `main` (2026-12-03). PR terbuka: #112 (has
 backend; direview 2026-12-03: lulus build/vet/test/integrasi/-race + smoke HTTP 2x,
 migrasi 019 idempoten; konflik HANDOFF diselesaikan dengan merge `main`). Issue deploy: #105.
 
-## Update 2026-12-02 — Hashtag backend (issue #110), BELUM DEPLOY
+## Update 2026-12-03 — Hashtag (issue #110) SUDAH DEPLOY ke VPS staging
+
+HEAD VPS = `main` (`2457107`, repo bersih). Urutan yang dijalankan: backup
+`pg_dump` (`/root/mokibox-backups/20261203-hashtag/tiktok.dump`, mode 600) →
+migrasi `019_hashtags.sql` → build + recreate **hanya** `mokibox-api-gateway`
+(`up -d --no-deps` dengan tiga file compose; daftar container tenant sebelum dan
+sesudah sama) → backfill → `HASHTAGS_ENABLED=true` → recreate gateway.
+
+- **Perbaikan setelah review (PR #117):** race `UpsertHashtag` (0 baris saat
+  tag baru yang sama di-insert bersamaan → confirm 500), deadlock urutan tag
+  berlawanan (tag kini di-upsert terurut), parser menerima combining mark
+  (Thai/Devanagari/Arab), backfill hanya menulis selisih link. Tes integrasi
+  DB nyata (`-tags=integration`) untuk ketiganya.
+- **PR #118:** `HASHTAGS_ENABLED` tidak diteruskan ke container karena service
+  `api-gateway` tidak punya `env_file`; kini ada di `docker-compose.yml`
+  (default `false`). Mengisi `.env` saja tidak cukup tanpa baris compose ini.
+- **PR #119:** Swagger hashtag (4 path, tag `Hashtags`, `VideoObject.hashtags`)
+  lewat `scripts/local/add_hashtags_swagger.py` (spec dikelola skrip, bukan swag).
+- **Backfill di VPS:** 9 video dipindai, 1 tag (`fyp`), 1 link; dry-run
+  dahulu, run kedua 0 perubahan. VPS tidak punya Go: binary dikompilasi di
+  laptop (`CGO_ENABLED=0 GOOS=linux`) lalu dijalankan di container `alpine` pada
+  jaringan `mokibox_backend` dengan `DATABASE_URL` dari `.env` (role `tiktok_api`).
+- **Diverifikasi dari luar** (`--resolve api.mokibox.my.id:443:43.157.227.130`):
+  `/api/hashtags/fyp` 200 `{name, videos_count:1}` (huruf besar dinormalisasi),
+  `/trending` dan `/search?q=fy` 200, `bad%23name` 400 `VALIDATION_ERROR`,
+  `swagger.json` memuat 4 path hashtag. `trending` kosong karena baru 1 video
+  bertag dan cache 60 dtk.
+- **Keputusan owner:** autocomplete dengan prefix sangat lebar (Seq Scan, ~44–122
+  ms pada 50 ribu video) dinilai tidak bermasalah; tidak ada counter/prefix
+  minimum. Tinjau ulang bila p95 > 50 ms pada data produksi.
+
+**Jebakan operasional (jangan diulang):**
+- `/etc/hosts` di laptop pengembang memetakan `api.mokibox.my.id` ke demo lokal;
+  tes ke VPS **wajib** pakai `--resolve ...:43.157.227.130`, kalau tidak yang
+  kena stack lokal (flag mati, Swagger lama) dan terlihat seperti 404.
+- `.env` VPS tidak berakhir dengan newline; `echo X >> .env` menempel di akhir
+  baris terakhir (`ZITADEL_CHAT_CLIENT_SECRET`). Sudah diperbaiki (backup
+  `env.before-fix` di folder backup di atas). Selalu pastikan newline sebelum
+  menambah baris, mis. `sed -i -e '$a\' .env` dulu.
+- Container gateway tidak punya `sh`/`env`; cek env lewat `docker compose ... config`.
+
+**Backlog baru:** #120 (tautan share publik + pratinjau Open Graph) dan #121
+(unduh video: presigned, izin pemilik, artefak MP4) untuk zyone; #121 punya tiga
+keputusan produk yang menunggu jawaban owner.
+
+## Update 2026-12-02 — Hashtag backend (issue #110), implementasi awal (deploy: lihat update 2026-12-03 di atas)
 
 **State:** branch `feat/hashtag` (PR terpisah, tidak di-merge). Base `main`
 `5c602fa`. Tidak ada deploy, tidak ada perubahan infra.
