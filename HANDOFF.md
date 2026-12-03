@@ -1,5 +1,48 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-03 — Status deploy aktual Chat/Live/Marketplace (diverifikasi read-only)
+
+zyone men-deploy tumpukan #97–#104 ke VPS pada 2026-12-02 (HEAD VPS `5c602fa` = `main`).
+
+**Jalan:** `mokibox-api-gateway`, `transcoder-worker` (image di-rebuild 2026-12-02),
+`mediamtx`, `element`, `tuwunel`; migrasi 009–018 + 016 terpasang (6/6 tabel,
+2/2 kolom diverifikasi). `healthz` 200, `/api/live/streams` 200,
+`/api/live/mediamtx/auth` dari luar 403, tanpa 5xx, tenant lain tidak terganggu.
+RTMP `11935/tcp` terjangkau dari luar. `tuwunel` di-recreate dengan tiga file
+compose sehingga `127.0.0.1:8183` listen (2026-12-03).
+
+**Edge selesai (2026-12-03):** DNS A `chat.`/`live.mokibox.my.id` ada; HTTPS
+Let's Encrypt terpasang (berlaku s/d 2027-03-03). Diverifikasi dari luar dengan
+verifikasi TLS: `chat.` `/config.json`, `/_matrix/client/versions`,
+`/_matrix/client/v3/login` (SSO Zitadel terdaftar) = 200; `live.` HTTP→301 HTTPS;
+`api.` `healthz` 200, `/api/live/streams` 200, `/api/live/mediamtx/auth` 403.
+- Vhost `live.mokibox.my.id` di aaPanel **ditulis/dikelola tangan** (aaPanel gagal
+  "SSL deployment failed" karena vhost proxy-only tanpa template standar). Blok
+  `/.well-known/` dilayani dari webroot (bukan MediaMTX) supaya ACME HTTP-01 jalan;
+  cert diterbitkan lewat aaPanel lalu `ssl_certificate` ditulis manual ke
+  `/www/server/panel/vhost/cert/live.mokibox.my.id/`. Backup konfigurasi:
+  `live.mokibox.my.id.conf.bak-before-wellknown-20261203` dan
+  `...bak-before-ssl-20261203`. **Perpanjangan cert (~Feb 2027)**: pantau; bila
+  aaPanel gagal men-deploy ulang, perbarui via UI lalu `nginx -s reload`.
+- Belum terbukti: UDP `8189`/`8890` (firewall cloud) dan publish/tonton stream nyata
+  lewat `https://live.mokibox.my.id` (tes alur penuh butuh login Zitadel).
+
+**Drift & kebersihan:**
+- `docker-compose.yml` di VPS dimodifikasi tangan (client ID/secret Zitadel chat
+  hardcode) + `.env.bak` tak terlacak. Perbaikan resmi: PR #114 (kutipan nilai
+  OIDC Tuwunel). Setelah merge: `git checkout docker-compose.yml` di VPS.
+- Secret client `mokibox_chat` sempat tampil di transkrip review → **rotasi**
+  di Zitadel, simpan di `.env` (600), recreate tuwunel (tiga file compose).
+- VPS ini **staging** (keputusan pemilik 2026-12-03): rotasi secret/password
+  Zitadel dan callback `mokibox_web` tidak dikejar. SSH root password masih
+  aktif (`PasswordAuthentication yes`) — tidak diubah (bisa mengunci akun lain).
+- Gotcha: container yang dibuat tanpa `docker-compose.ports.yml` tidak punya port
+  loopback; selalu pakai tiga file (`-f docker-compose.yml -f docker-compose.override.yml -f docker-compose.ports.yml`).
+
+PR #114, #115, #116 sudah di-merge ke `main` (2026-12-03). PR terbuka: #112 (hashtag
+backend; direview 2026-12-03: lulus build/vet/test/integrasi/-race + smoke HTTP 2x,
+migrasi 019 idempoten; konflik HANDOFF diselesaikan dengan merge `main`). Issue deploy: #105.
+
 ## Update 2026-12-02 — Hashtag backend (issue #110), BELUM DEPLOY
 
 **State:** branch `feat/hashtag` (PR terpisah, tidak di-merge). Base `main`
@@ -42,7 +85,7 @@
   `sqlc generate` diff nol, migrasi 019 dua kali di DB kosong, smoke HTTP 2x
   PASS. Belum diuji terhadap R2 asli atau di deploy.
 
-## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), BELUM DEPLOY
+## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), (deploy: lihat update 2026-12-03)
 
 **State:** semua kode Chat E2EE + Marketplace + Live sudah di `main`
 (`109eb84`). **Belum ada yang di-deploy ke VPS.** Deploy dikerjakan zyone
