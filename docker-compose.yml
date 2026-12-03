@@ -99,10 +99,13 @@ services:
       TUWUNEL_SERVER_NAME: ${TUWUNEL_SERVER_NAME:-chat.mokibox.my.id}
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
       TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
-      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: ${ZITADEL_CHAT_CLIENT_ID}
-      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: ${ZITADEL_CHAT_CLIENT_SECRET}
-      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: ${ZITADEL_ISSUER_URL}
-      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: ${TUWUNEL_PUBLIC_URL:-https://chat.mokibox.my.id}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}
+      # Tuwunel parses bare numeric env values as integers; the all-digit
+      # Zitadel client IDs must be forced to strings with embedded quotes
+      # (same as docker-compose.local.yml).
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_ID: '"${ZITADEL_CHAT_CLIENT_ID}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
+      TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL:-https://chat.mokibox.my.id}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
       # Always show the Zitadel login form for chat SSO. Without this, an
       # existing Zitadel browser session silently signs in the previous
       # account, which breaks the two-account demo after a wrong login.
