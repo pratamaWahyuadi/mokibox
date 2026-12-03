@@ -1,6 +1,37 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
-## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), BELUM DEPLOY
+## Update 2026-12-03 — Status deploy aktual Chat/Live/Marketplace (diverifikasi read-only)
+
+zyone men-deploy tumpukan #97–#104 ke VPS pada 2026-12-02 (HEAD VPS `5c602fa` = `main`).
+
+**Jalan:** `mokibox-api-gateway`, `transcoder-worker` (image di-rebuild 2026-12-02),
+`mediamtx`, `element`, `tuwunel`; migrasi 009–018 + 016 terpasang (6/6 tabel,
+2/2 kolom diverifikasi). `healthz` 200, `/api/live/streams` 200,
+`/api/live/mediamtx/auth` dari luar 403, tanpa 5xx, tenant lain tidak terganggu.
+RTMP `11935/tcp` terjangkau dari luar. `tuwunel` di-recreate dengan tiga file
+compose sehingga `127.0.0.1:8183` listen (2026-12-03).
+
+**Belum selesai (edge):**
+- DNS A `chat.`/`live.mokibox.my.id` belum ada; vhost aaPanel keduanya hanya
+  `listen 80` tanpa sertifikat → chat/live **belum bisa diakses publik**.
+- Firewall cloud UDP `8189`/`8890` belum diverifikasi.
+
+**Drift & kebersihan:**
+- `docker-compose.yml` di VPS dimodifikasi tangan (client ID/secret Zitadel chat
+  hardcode) + `.env.bak` tak terlacak. Perbaikan resmi: PR #114 (kutipan nilai
+  OIDC Tuwunel). Setelah merge: `git checkout docker-compose.yml` di VPS.
+- Secret client `mokibox_chat` sempat tampil di transkrip review → **rotasi**
+  di Zitadel, simpan di `.env` (600), recreate tuwunel (tiga file compose).
+- Belum diverifikasi: password admin Zitadel prod masih default? SSH root
+  password masih aktif (`PasswordAuthentication yes`); callback `mokibox_web`
+  masih domain lama.
+- Gotcha: container yang dibuat tanpa `docker-compose.ports.yml` tidak punya port
+  loopback; selalu pakai tiga file (`-f docker-compose.yml -f docker-compose.override.yml -f docker-compose.ports.yml`).
+
+PR terbuka: #112 (hashtag backend; direview 2026-12-03, lulus build/vet/test/
+integrasi/-race, migrasi 019 idempoten), #114, #115. Issue deploy: #105.
+
+## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), (deploy: lihat update 2026-12-03)
 
 **State:** semua kode Chat E2EE + Marketplace + Live sudah di `main`
 (`109eb84`). **Belum ada yang di-deploy ke VPS.** Deploy dikerjakan zyone
