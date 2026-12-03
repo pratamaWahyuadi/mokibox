@@ -66,7 +66,8 @@ migrasi 019 idempoten; konflik HANDOFF diselesaikan dengan merge `main`). Issue 
   endpoint baca (`404`); write path tetap jalan sehingga enabling tidak
   butuh downtime.
 - **Backfill:** `make backfill-hashtags` (atau `-dry-run=true`). Idempoten
-  (delete + re-link per video dalam satu transaksi).
+  (diff per video dalam satu transaksi: hanya menulis link yang berbeda;
+  run kedua = 0 perubahan).
 - **Smoke:** `make smoke-hashtags-local` (butuh `DATABASE_URL` + migrasi
   019) menjalankan HTTP nyata 2x berturut-turut: flag off = 404, 400/404/401,
   visibilitas anon vs viewer, pagination 55 video limit 20 (20/20/15),

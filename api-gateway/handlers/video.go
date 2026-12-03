@@ -75,7 +75,7 @@ type videoStore interface {
 type videoTxStore interface {
 	GetVideoByIDForUpdate(ctx context.Context, id uuid.UUID) (db.Video, error)
 	ConfirmVideoProcessing(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error)
-	UpsertHashtag(ctx context.Context, name string) (db.UpsertHashtagRow, error)
+	UpsertHashtag(ctx context.Context, name string) (db.Hashtag, error)
 	InsertVideoHashtag(ctx context.Context, arg db.InsertVideoHashtagParams) error
 }
 

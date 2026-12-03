@@ -43,6 +43,15 @@ func TestExtractTable(t *testing.T) {
 		{"unicode nbsp boundary", "\u00a0#foo \u2003#bar", []string{"foo", "bar"}},
 		{"exactly 100", "#" + long100, []string{long100}},
 		{"101 rejected", "#" + long101, []string{}},
+		{"thai marks kept", "#สวัสดี #ภาษาไทย", []string{"สวัสดี", "ภาษาไทย"}},
+		{"devanagari marks kept", "#हिन्दी #नमस्ते", []string{"हिन्दी", "नमस्ते"}},
+		{"arabic harakat kept", "#مَرْحَبًا", []string{"مَرْحَبًا"}},
+		{"decomposed e acute normalizes to NFC", "#Cafe\u0301 #caf\u00e9", []string{"caf\u00e9"}},
+		{"mark right after hash is not a tag", "#\u0301abc", []string{}},
+		{"mark only after hash", "#\u0e31", []string{}},
+		{"keycap sequence stops before variation selector", "#1\ufe0f\u20e3 #ok", []string{"1", "ok"}},
+		{"trailing variation selector dropped", "#tag\ufe0f", []string{"tag"}},
+		{"combining mark then punctuation", "#cafe\u0301!", []string{"caf\u00e9"}},
 		{"consecutive spaces", "#a  #b", []string{"a", "b"}},
 	}
 	for _, tc := range tests {
@@ -93,13 +102,13 @@ func TestNormalizeName(t *testing.T) {
 }
 
 func TestValidName(t *testing.T) {
-	valid := []string{"go", "a_b", "123", "café", "你好", strings.Repeat("a", MaxLength)}
+	valid := []string{"go", "a_b", "123", "café", "你好", "สวัสดี", "हिन्दी", "مَرْحَبًا", strings.Repeat("a", MaxLength)}
 	for _, name := range valid {
 		if !ValidName(name) {
 			t.Errorf("ValidName(%q) = false, want true", name)
 		}
 	}
-	invalid := []string{"", "#go", "a-b", "a b", "a.b", strings.Repeat("a", MaxLength+1)}
+	invalid := []string{"", "#go", "a-b", "a b", "a.b", "\u0301abc", "\u0e31", "a\ufe0f", "1\u20e3", strings.Repeat("a", MaxLength+1)}
 	for _, name := range invalid {
 		if ValidName(name) {
 			t.Errorf("ValidName(%q) = true, want false", name)

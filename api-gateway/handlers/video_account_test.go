@@ -101,7 +101,7 @@ func (s *stubVideoStore) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoD
 type stubVideoTx struct {
 	getForUpdate       func(ctx context.Context, id uuid.UUID) (db.Video, error)
 	confirmFlip        func(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error)
-	upsertHashtag      func(ctx context.Context, name string) (db.UpsertHashtagRow, error)
+	upsertHashtag      func(ctx context.Context, name string) (db.Hashtag, error)
 	insertVideoHashtag func(ctx context.Context, arg db.InsertVideoHashtagParams) error
 }
 
@@ -121,11 +121,11 @@ func (s *stubVideoTx) ConfirmVideoProcessing(ctx context.Context, arg db.Confirm
 // UpsertHashtag defaults to a deterministic success so the
 // existing confirm tests (which never script hashtags) keep
 // exercising the tx without extra setup.
-func (s *stubVideoTx) UpsertHashtag(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
+func (s *stubVideoTx) UpsertHashtag(ctx context.Context, name string) (db.Hashtag, error) {
 	if s.upsertHashtag != nil {
 		return s.upsertHashtag(ctx, name)
 	}
-	return db.UpsertHashtagRow{ID: uuid.New(), Name: name}, nil
+	return db.Hashtag{ID: uuid.New(), Name: name}, nil
 }
 
 // InsertVideoHashtag defaults to success for the same reason.
@@ -320,9 +320,9 @@ func TestConfirmUpload_LinksParsedHashtags(t *testing.T) {
 				Description: sql.NullString{String: "check #Go #KOPI #go abc#def", Valid: true},
 			}, nil
 		},
-		upsertHashtag: func(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
+		upsertHashtag: func(ctx context.Context, name string) (db.Hashtag, error) {
 			upserted = append(upserted, name)
-			return db.UpsertHashtagRow{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)), Name: name}, nil
+			return db.Hashtag{ID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(name)), Name: name}, nil
 		},
 		insertVideoHashtag: func(ctx context.Context, arg db.InsertVideoHashtagParams) error {
 			linked[arg.HashtagID] = arg.VideoID
@@ -369,8 +369,8 @@ func TestConfirmUpload_HashtagFailureRollsBack(t *testing.T) {
 				Description: sql.NullString{String: "#go", Valid: true},
 			}, nil
 		},
-		upsertHashtag: func(ctx context.Context, name string) (db.UpsertHashtagRow, error) {
-			return db.UpsertHashtagRow{}, errors.New("db down")
+		upsertHashtag: func(ctx context.Context, name string) (db.Hashtag, error) {
+			return db.Hashtag{}, errors.New("db down")
 		},
 	}
 	runner := &stubVideoTxRunner{tx: tx}

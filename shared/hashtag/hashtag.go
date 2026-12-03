@@ -30,15 +30,22 @@ const (
 )
 
 // tagPattern matches a '#' at the start of the text or after
-// whitespace, followed by one or more letters, digits, or
-// underscores. Requiring the whitespace boundary is what makes
+// whitespace, followed by a letter, digit, or underscore and
+// then any run of letters, combining marks, digits, or
+// underscores. Marks (\p{M}) are needed because Thai,
+// Devanagari, and harakat-marked Arabic encode vowels and tone
+// as combining marks; without them a tag is cut at the first
+// mark. A tag cannot START with a mark (a mark right after '#'
+// has nothing to combine with), and Extract further trims the
+// run at the first rune isTagRune rejects (variation selectors
+// and enclosing marks, so "#1\uFE0F\u20E3" stays "1"). Requiring the whitespace boundary is what makes
 // "abc#def" and a URL fragment like "https://x/#tag" not a
 // hashtag. RE2's \s is ASCII-only, so \p{Z} is included to
 // cover Unicode spaces such as NBSP and the em space. The
 // captured group is validated for length after the match
 // because Go's RE2 has no bounded-repetition lookbehind and an
 // over-long tag must be dropped, not truncated.
-var tagPattern = regexp.MustCompile(`(?:^|[\s\p{Z}])#([\p{L}\p{N}_]+)`)
+var tagPattern = regexp.MustCompile(`(?:^|[\s\p{Z}])#([\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*)`)
 
 // Extract returns the canonical hashtags found in text, in
 // first-seen order. Each tag is NFC-normalised, lowercased,
@@ -63,7 +70,7 @@ func Extract(text string) []string {
 		if len(m) < 2 {
 			continue
 		}
-		tag := m[1]
+		tag := trimToTagRunes(m[1])
 		if !ValidName(tag) || utf8.RuneCountInString(tag) > MaxLength {
 			continue
 		}
@@ -97,8 +104,9 @@ func canonicalize(s string) string {
 }
 
 // ValidName reports whether name is a canonical tag name:
-// 1..MaxLength runes, every rune a letter, digit, or
-// underscore, and no leading '#'. The database constraints
+// 1..MaxLength runes, every rune a letter, digit, underscore,
+// or (after the first rune) a combining mark, and no leading
+// '#'. The database constraints
 // mirror the length/lowercase rules; this function is the
 // request-boundary guard that produces a 400 instead of a
 // database error.
@@ -112,10 +120,35 @@ func ValidName(name string) bool {
 		if count > MaxLength || !isTagRune(r) {
 			return false
 		}
+		if count == 1 && unicode.IsMark(r) {
+			return false
+		}
 	}
 	return count > 0
 }
 
+// isTagRune reports whether r may appear inside a tag: a
+// letter, digit, underscore, or combining mark. Variation
+// selectors (emoji presentation) and enclosing marks (keycap
+// U+20E3) are marks too but are emoji decoration, not part of
+// a word, so they terminate the tag like the emoji itself.
 func isTagRune(r rune) bool {
-	return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r)
+	switch {
+	case r == '_', unicode.IsLetter(r), unicode.IsDigit(r):
+		return true
+	case unicode.Is(unicode.Me, r), unicode.Is(unicode.Variation_Selector, r):
+		return false
+	default:
+		return unicode.IsMark(r)
+	}
+}
+
+// trimToTagRunes cuts s before the first rune isTagRune rejects.
+func trimToTagRunes(s string) string {
+	for i, r := range s {
+		if !isTagRune(r) {
+			return s[:i]
+		}
+	}
+	return s
 }
