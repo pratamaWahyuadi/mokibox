@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -183,6 +184,10 @@ func relinkVideo(ctx context.Context, sqlDB *sql.DB, q *db.Queries, videoID uuid
 	if err := qtx.DeleteVideoHashtags(ctx, videoID); err != nil {
 		return fmt.Errorf("delete links: %w", err)
 	}
+	// Sorted upsert order keeps lock acquisition consistent
+	// with the confirm path (and with concurrent backfills).
+	tags = slices.Clone(tags)
+	slices.Sort(tags)
 	for _, name := range tags {
 		tag, err := qtx.UpsertHashtag(ctx, name)
 		if err != nil {

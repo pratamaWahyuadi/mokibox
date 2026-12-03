@@ -13,6 +13,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -40,6 +41,14 @@ func linkVideoHashtags(ctx context.Context, q hashtagLinkStore, videoID uuid.UUI
 	if len(tags) == 0 {
 		return nil
 	}
+	// Upsert in a deterministic (sorted) order. Each new tag
+	// row stays locked until commit, so two confirms that list
+	// the same new tags in opposite order ("#a #b" vs "#b #a")
+	// would otherwise deadlock. The caption order carries no
+	// meaning in video_hashtags, so sorting changes nothing
+	// observable.
+	tags = slices.Clone(tags)
+	slices.Sort(tags)
 	for _, tag := range tags {
 		row, err := q.UpsertHashtag(ctx, tag)
 		if err != nil {
