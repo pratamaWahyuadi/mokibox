@@ -72,7 +72,7 @@ for svc in mokibox-api-gateway mokibox-nginx mokibox-postgres mokibox-mediamtx m
   st=$(docker inspect -f '{{.State.Status}}' "$svc" 2>/dev/null || echo missing)
   if [ "$st" = "running" ]; then ok "$svc berjalan"; else bad "$svc status: $st"; fi
 done
-if docker ps --format '{{.Names}}' | grep -q '^zitadel-zitadel-api-1$'; then ok "zitadel berjalan"; else bad "zitadel tidak berjalan"; fi
+if docker ps --format '{{.Names}}' | grep -qE '^zitadel(-demo)?-zitadel-api-1$'; then ok "zitadel berjalan"; else bad "zitadel tidak berjalan"; fi
 
 echo
 echo "-- 4. Endpoint HTTPS (langsung ke 127.0.0.1) --"
@@ -105,11 +105,13 @@ mp=$(printf '%s' "$spec" | python3 -c "import sys,json;d=json.load(sys.stdin);pr
 
 echo
 echo "-- 6. Data demo --"
-if docker exec mokibox-postgres psql -U postgres -d mokibox_demo -Atc "SELECT count(*) FROM marketplace_listings WHERE status='active';" >/tmp/mb_check_db 2>/dev/null; then
+DEMO_DB="${DEMO_DB:-$(grep -E '^POSTGRES_DB=' .env 2>/dev/null | cut -d= -f2)}"
+DEMO_DB="${DEMO_DB:-mokibox_demo}"
+if docker exec mokibox-postgres psql -U postgres -d "$DEMO_DB" -Atc "SELECT count(*) FROM marketplace_listings WHERE status='active';" >/tmp/mb_check_db 2>/dev/null; then
   n=$(cat /tmp/mb_check_db)
   [ "$n" -ge 1 ] && ok "listing aktif di DB demo: $n" || warn "belum ada listing aktif (buat lewat halaman Shop)"
 else
-  warn "tidak bisa membaca DB demo (mokibox-postgres tidak berjalan?)"
+  warn "tidak bisa membaca DB demo '$DEMO_DB' (mokibox-postgres tidak berjalan? set DEMO_DB=...)"
 fi
 
 echo

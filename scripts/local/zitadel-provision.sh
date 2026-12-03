@@ -18,7 +18,7 @@ ADMIN_PASS="${ADMIN_PASS:-Password1!}"
 TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
 
 jqr() { python3 -c "import sys,json;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$1" 2>/dev/null; return 0; }
-LCPAT=$(docker run --rm -v zitadel_zitadel-bootstrap:/bs alpine cat /bs/login-client.pat)
+LCPAT=$(docker run --rm -v "${ZITADEL_BOOTSTRAP_VOLUME:-zitadel_zitadel-bootstrap}:/bs" alpine cat /bs/login-client.pat)
 echo "[1] login-client PAT loaded (${#LCPAT} chars)"
 
 wjson() { printf '%s' "$1" > "$TMPD/body.json"; echo "$TMPD/body.json"; }
