@@ -182,6 +182,7 @@ func videoObjectFromFeedRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.A
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
 		IsOwner:       false, // feed excludes self
+		Hashtags:      wireHashtags(r.Hashtags),
 	}
 	if r.Title.Valid {
 		v := r.Title.String

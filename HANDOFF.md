@@ -39,8 +39,51 @@ verifikasi TLS: `chat.` `/config.json`, `/_matrix/client/versions`,
 - Gotcha: container yang dibuat tanpa `docker-compose.ports.yml` tidak punya port
   loopback; selalu pakai tiga file (`-f docker-compose.yml -f docker-compose.override.yml -f docker-compose.ports.yml`).
 
-PR terbuka: #112 (hashtag backend; direview 2026-12-03, lulus build/vet/test/
-integrasi/-race, migrasi 019 idempoten), #114, #115. Issue deploy: #105.
+PR #114, #115, #116 sudah di-merge ke `main` (2026-12-03). PR terbuka: #112 (hashtag
+backend; direview 2026-12-03: lulus build/vet/test/integrasi/-race + smoke HTTP 2x,
+migrasi 019 idempoten; konflik HANDOFF diselesaikan dengan merge `main`). Issue deploy: #105.
+
+## Update 2026-12-02 — Hashtag backend (issue #110), BELUM DEPLOY
+
+**State:** branch `feat/hashtag` (PR terpisah, tidak di-merge). Base `main`
+`5c602fa`. Tidak ada deploy, tidak ada perubahan infra.
+
+- **Migrasi baru:** `019_hashtags.sql` (`hashtags`, `video_hashtags`,
+  index prefix + index halaman, grant `tiktok_api` saja). Forward-only dan
+  `IF NOT EXISTS`. Tambahkan ke `sqlc/sqlc.yaml`; sudah di-generate ke
+  `shared/db`. Jangan dicampur dengan migrasi 009–018 yang belum terpasang.
+- **Parser:** `shared/hashtag` (lowercase + NFC, maks 100 rune, 30 tag unik
+  per video, `abc#def`/URL fragment bukan tag). Dipakai juga oleh backfill.
+- **Write path:** `POST /api/videos/confirm` mem-parse `description` dan
+  meng-upsert/link tag di transaksi yang sama dengan flip
+  `PENDING_UPLOAD → PROCESSING`; gagal link = rollback, video tetap
+  `PENDING_UPLOAD`.
+- **Read path:** `GET /api/hashtags/{search,trending,:name,:name/videos}`,
+  auth opsional, filter visibilitas sama dengan feed. `VideoObject.hashtags`
+  kini terisi di feed, detail, search, `/users/:id/videos`, dan halaman
+  hashtag. Tidak ada counter denormalisasi.
+- **Flag:** `HASHTAGS_ENABLED` (default `false`) hanya menyembunyikan
+  endpoint baca (`404`); write path tetap jalan sehingga enabling tidak
+  butuh downtime.
+- **Backfill:** `make backfill-hashtags` (atau `-dry-run=true`). Idempoten
+  (delete + re-link per video dalam satu transaksi).
+- **Smoke:** `make smoke-hashtags-local` (butuh `DATABASE_URL` + migrasi
+  019) menjalankan HTTP nyata 2x berturut-turut: flag off = 404, 400/404/401,
+  visibilitas anon vs viewer, pagination 55 video limit 20 (20/20/15),
+  autocomplete, trending 24 jam + cache 60 detik, dan `VideoObject.hashtags`
+  selalu array. Redis tidak dipakai jalur baca.
+- **EXPLAIN (50k video / 1000 tag / ~100k link):** list dan count memakai
+  `idx_video_hashtags_hashtag` → `videos_pkey` tanpa Seq Scan di `videos`;
+  autocomplete memakai `idx_hashtags_name_prefix`; trending memakai
+  `idx_videos_feed`. Search prefix lebar masih hash-join `video_hashtags`
+  (11k kandidat) — masih di bawah target 50 ms; pindah ke counter kalau
+  p95 > 50 ms.
+- **Sengaja belum:** sinkronisasi caption edit — belum ada endpoint edit
+  caption; jika nanti ditambah, panggil parser + relink di transaksi yang
+  sama.
+- **Gate:** `go build ./...`, `go vet ./...`, `go test ./... -race`,
+  `sqlc generate` diff nol, migrasi 019 dua kali di DB kosong, smoke HTTP 2x
+  PASS. Belum diuji terhadap R2 asli atau di deploy.
 
 ## Update 2026-12-02 — Review & merge tumpukan zyone (#97–#102), (deploy: lihat update 2026-12-03)
 

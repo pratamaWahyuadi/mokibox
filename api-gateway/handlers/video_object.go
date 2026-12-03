@@ -59,6 +59,7 @@ type VideoObject struct {
 	UserID          uuid.UUID    `json:"user_id"`
 	Title           *string      `json:"title"`
 	Description     *string      `json:"description"`
+	Hashtags        []string     `json:"hashtags"`
 	DurationSeconds *int         `json:"duration_seconds"`
 	Status          string       `json:"status"`
 	RetryCount      int          `json:"retry_count"`
@@ -88,6 +89,16 @@ func presignTTL(cfg *shared.APIConfig) time.Duration {
 // format used by every video timestamp the API returns.
 func formatVideoTime(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.999999Z07:00")
+}
+
+// wireHashtags guarantees the hashtags field is an array on
+// the wire even when the SQL array is empty/nil. Clients can
+// then iterate without a null check.
+func wireHashtags(tags []string) []string {
+	if tags == nil {
+		return []string{}
+	}
+	return tags
 }
 
 // userSummaryFromRow builds a UserSummary from a joined user row.

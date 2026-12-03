@@ -73,6 +73,11 @@ type APIConfig struct {
 	// independent security review is done.
 	MarketplaceEnabled bool
 
+	// HashtagsEnabled gates the hashtag read endpoints. Write-path
+	// parsing/linking still runs when false so enabling the flag does
+	// not require a backfill; only the read surface is hidden.
+	HashtagsEnabled bool
+
 	// Marketplace cleanup janitor cadence and maximum rows swept per tick.
 	MarketplaceSweepInterval time.Duration
 	MarketplaceSweepBatch    int
@@ -202,6 +207,15 @@ func LoadAPI() (*APIConfig, error) {
 		}
 	}
 	c.MarketplaceEnabled = marketplaceEnabled
+
+	hashtagsEnabled := false
+	if raw := os.Getenv("HASHTAGS_ENABLED"); raw != "" {
+		hashtagsEnabled, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid boolean for HASHTAGS_ENABLED=%q: %w", raw, err)
+		}
+	}
+	c.HashtagsEnabled = hashtagsEnabled
 
 	c.MarketplaceSweepInterval, err = envDuration("MARKETPLACE_SWEEP_INTERVAL", time.Minute)
 	if err != nil {

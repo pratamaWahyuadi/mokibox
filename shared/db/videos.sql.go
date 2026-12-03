@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const confirmVideoProcessing = `-- name: ConfirmVideoProcessing :one
@@ -253,7 +254,14 @@ SELECT
     EXISTS (
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $2
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.id = $1
@@ -289,6 +297,7 @@ type GetVideoDetailRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	Hashtags        []string       `json:"hashtags"`
 }
 
 // Joins the owner user row and adds liked_by_me for the
@@ -320,6 +329,7 @@ func (q *Queries) GetVideoDetail(ctx context.Context, arg GetVideoDetailParams) 
 		&i.UserAvatarKey,
 		&i.UserIsPrivate,
 		&i.LikedByMe,
+		pq.Array(&i.Hashtags),
 	)
 	return i, err
 }
@@ -482,7 +492,14 @@ SELECT
     EXISTS (
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $1
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'
@@ -529,6 +546,7 @@ type ListFeedVideosRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	Hashtags        []string       `json:"hashtags"`
 }
 
 // FR-FEED-01: status=READY, owner active, exclude self
@@ -577,6 +595,7 @@ func (q *Queries) ListFeedVideos(ctx context.Context, arg ListFeedVideosParams) 
 			&i.UserAvatarKey,
 			&i.UserIsPrivate,
 			&i.LikedByMe,
+			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err
 		}
@@ -637,14 +656,25 @@ func (q *Queries) ListVideoKeysByUser(ctx context.Context, userID uuid.UUID) ([]
 }
 
 const listVideosByUser = `-- name: ListVideosByUser :many
-SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
-FROM videos
-WHERE user_id = $1
-  AND ($2::boolean = TRUE  AND status <> 'DELETED'
-       OR $2::boolean = FALSE AND status = 'READY')
+SELECT
+    v.id, v.user_id, v.title, v.description, v.r2_key,
+    v.hls_prefix, v.thumbnail_key, v.duration_seconds,
+    v.status, v.retry_count, v.likes_count, v.views_count,
+    v.comments_count, v.created_at, v.deleted_at,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
+FROM videos v
+WHERE v.user_id = $1
+  AND ($2::boolean = TRUE  AND v.status <> 'DELETED'
+       OR $2::boolean = FALSE AND v.status = 'READY')
   AND ($3::timestamptz IS NULL
-       OR (created_at, id) < ($3::timestamptz, $4::uuid))
-ORDER BY created_at DESC, id DESC
+       OR (v.created_at, v.id) < ($3::timestamptz, $4::uuid))
+ORDER BY v.created_at DESC, v.id DESC
 LIMIT $5
 `
 
@@ -656,10 +686,30 @@ type ListVideosByUserParams struct {
 	PageLimit     int32         `json:"page_limit"`
 }
 
+type ListVideosByUserRow struct {
+	ID              uuid.UUID      `json:"id"`
+	UserID          uuid.UUID      `json:"user_id"`
+	Title           sql.NullString `json:"title"`
+	Description     sql.NullString `json:"description"`
+	R2Key           string         `json:"r2_key"`
+	HlsPrefix       sql.NullString `json:"hls_prefix"`
+	ThumbnailKey    sql.NullString `json:"thumbnail_key"`
+	DurationSeconds sql.NullInt32  `json:"duration_seconds"`
+	Status          string         `json:"status"`
+	RetryCount      int32          `json:"retry_count"`
+	LikesCount      int32          `json:"likes_count"`
+	ViewsCount      int32          `json:"views_count"`
+	CommentsCount   int32          `json:"comments_count"`
+	CreatedAt       time.Time      `json:"created_at"`
+	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	Hashtags        []string       `json:"hashtags"`
+}
+
 // Owner sees all rows except DELETED. Non-owner sees only
 // READY. The caller decides which branch by branching on
-// (is_owner).
-func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserParams) ([]Video, error) {
+// (is_owner). The SELECT list is explicit so the row carries
+// the hashtags array for the VideoObject mapper.
+func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserParams) ([]ListVideosByUserRow, error) {
 	rows, err := q.db.QueryContext(ctx, listVideosByUser,
 		arg.UserID,
 		arg.IsOwner,
@@ -671,9 +721,9 @@ func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserPara
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Video{}
+	items := []ListVideosByUserRow{}
 	for rows.Next() {
-		var i Video
+		var i ListVideosByUserRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -690,6 +740,7 @@ func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserPara
 			&i.CommentsCount,
 			&i.CreatedAt,
 			&i.DeletedAt,
+			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err
 		}

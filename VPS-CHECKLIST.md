@@ -64,6 +64,13 @@ Terapkan seluruh migrasi secara berurutan pada database production **setelah
 backup**. Migrasi `009–011` (DM), `012–016` (Marketplace), dan `017` (Live)
 wajib ada sebelum fitur diaktifkan.
 
+Hashtag memakai migrasi **`019_hashtags.sql`** (forward-only, `IF NOT EXISTS`
+sehingga aman dijalankan ulang). Setelah migrasi, jalankan
+`make backfill-hashtags` untuk mengisi link dari deskripsi video lama, lalu
+set `HASHTAGS_ENABLED=true` dan recreate gateway. Tanpa backfill, only video
+baru yang akan muncul di halaman hashtag. Migrasi 019 **tidak boleh**
+dicampur dengan migrasi 009–018 yang belum terpasang.
+
 ## 4. Start production-safe
 
 ```bash

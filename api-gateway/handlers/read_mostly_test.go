@@ -37,7 +37,7 @@ type stubUserStore struct {
 	isFollowing         func(ctx context.Context, arg db.IsFollowingParams) (bool, error)
 	getProfileWithStats func(ctx context.Context, arg db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error)
 	updateProfile       func(ctx context.Context, arg db.UpdateUserProfileParams) (db.UpdateUserProfileRow, error)
-	listVideosByUser    func(ctx context.Context, arg db.ListVideosByUserParams) ([]db.Video, error)
+	listVideosByUser    func(ctx context.Context, arg db.ListVideosByUserParams) ([]db.ListVideosByUserRow, error)
 	followUser          func(ctx context.Context, arg db.FollowUserParams) error
 	getFollow           func(ctx context.Context, arg db.GetFollowParams) (db.Follow, error)
 	deleteFollow        func(ctx context.Context, arg db.DeleteFollowParams) error
@@ -109,7 +109,7 @@ func (s *stubUserStore) UpdateUserProfile(ctx context.Context, arg db.UpdateUser
 	}
 	return s.updateProfile(ctx, arg)
 }
-func (s *stubUserStore) ListVideosByUser(ctx context.Context, arg db.ListVideosByUserParams) ([]db.Video, error) {
+func (s *stubUserStore) ListVideosByUser(ctx context.Context, arg db.ListVideosByUserParams) ([]db.ListVideosByUserRow, error) {
 	if s.listVideosByUser == nil {
 		return nil, errors.New("stubUserStore: listVideosByUser not scripted")
 	}

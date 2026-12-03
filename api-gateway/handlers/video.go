@@ -75,6 +75,8 @@ type videoStore interface {
 type videoTxStore interface {
 	GetVideoByIDForUpdate(ctx context.Context, id uuid.UUID) (db.Video, error)
 	ConfirmVideoProcessing(ctx context.Context, arg db.ConfirmVideoProcessingParams) (db.Video, error)
+	UpsertHashtag(ctx context.Context, name string) (db.UpsertHashtagRow, error)
+	InsertVideoHashtag(ctx context.Context, arg db.InsertVideoHashtagParams) error
 }
 
 // VideoHandler holds the dependencies for the upload
@@ -497,6 +499,15 @@ func (h *VideoHandler) ConfirmUpload(c echo.Context) error {
 			return shared.Wrap(shared.ErrInternal, "confirm video")
 		}
 		txOutcome.confirmed = confirmed
+
+		// Link hashtags in the same tx as the state flip so
+		// a video can never become PROCESSING without its
+		// discoverability rows. A failure here rolls the
+		// whole confirm back (the video stays PENDING_UPLOAD).
+		if err := linkVideoHashtags(ctx, qtx, confirmed.ID, confirmed.Description); err != nil {
+			slog.Error("link hashtags failed", "err", err, "video_id", confirmed.ID)
+			return err
+		}
 
 		// Enqueue the transcode task INSIDE the tx body (same
 		// semantics as the pre-refactor code): an enqueue

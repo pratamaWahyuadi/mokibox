@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 const searchUsers = `-- name: SearchUsers :many
@@ -109,7 +110,14 @@ SELECT
     EXISTS (
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $1::uuid
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    COALESCE(
+        (SELECT array_agg(h.name ORDER BY h.name)
+         FROM video_hashtags vh
+         JOIN hashtags h ON h.id = vh.hashtag_id
+         WHERE vh.video_id = v.id),
+        ARRAY[]::text[]
+    )::text[] AS hashtags
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'
@@ -156,6 +164,7 @@ type SearchVideosRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	Hashtags        []string       `json:"hashtags"`
 }
 
 // Searches READY videos by title or description (case-insensitive).
@@ -197,6 +206,7 @@ func (q *Queries) SearchVideos(ctx context.Context, arg SearchVideosParams) ([]S
 			&i.UserAvatarKey,
 			&i.UserIsPrivate,
 			&i.LikedByMe,
+			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err
 		}

@@ -226,6 +226,10 @@ Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
 | GET | `/api/users/:id/following` | List following | JWT |
 | GET | `/api/feed/home` | Home feed | JWT opsional (anonim = timeline publik) |
 | GET | `/api/search` | Search users + videos | JWT opsional (anonim = hasil publik) |
+| GET | `/api/hashtags/search` | Autocomplete nama hashtag (prefix) | JWT opsional + `HASHTAGS_ENABLED` |
+| GET | `/api/hashtags/trending` | Hashtag trending 24 jam | JWT opsional + `HASHTAGS_ENABLED` |
+| GET | `/api/hashtags/:name` | Metadata + jumlah video satu hashtag | JWT opsional + `HASHTAGS_ENABLED` |
+| GET | `/api/hashtags/:name/videos` | List video satu hashtag (cursor) | JWT opsional + `HASHTAGS_ENABLED` |
 | POST | `/api/videos/upload-intent` | Minta presigned URL upload | JWT |
 | POST | `/api/videos/confirm` | Konfirmasi upload selesai | JWT |
 | GET | `/api/videos/:id` | Detail video + signed media URL | JWT |
@@ -315,6 +319,7 @@ Untuk `GET /api/users/:id`, ditambahkan:
   "user_id": "3f7d3c86-a1b2-4e5f-9c0d-1234567890ab",
   "title": "My first video",
   "description": "Cute cat video",
+  "hashtags": ["cat", "cute"],
   "duration_seconds": 45,
   "status": "READY",
   "retry_count": 0,
@@ -336,7 +341,7 @@ Untuk `GET /api/users/:id`, ditambahkan:
 }
 ```
 
-Untuk video non-`READY`, `thumbnail_url` dan `hls_playlist_url` bernilai `null`, dan `duration_seconds` bisa `null`.
+Untuk video non-`READY`, `thumbnail_url` dan `hls_playlist_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
 
 ### CommentObject
 
@@ -1478,6 +1483,64 @@ Error:
 - `500`
 
 ---
+
+## 12. Hashtag (issue #110)
+
+Semua endpoint hashtag memakai **auth opsional** dengan semantik yang sama
+seperti `/api/feed/home` dan `/api/search`: tanpa header = anonim (hanya
+video publik), token valid = personal (video sendiri + akun privat yang
+di-follow), token rusak = `401` fail-closed. Saat `HASHTAGS_ENABLED=false`,
+keempat endpoint mengembalikan `404 NOT_FOUND`.
+
+**Format tag:** `#` harus berada di awal teks atau setelah whitespace,
+diikuti 1–100 rune `[\p{L}\p{N}_]`. Nama disimpan lowercase + NFC. Tag
+`abc#def` dan fragment URL tidak dianggap hashtag. Maksimum 30 tag unik per
+video; kelebihan diabaikan, caption tidak diubah. Metadata disimpan tanpa
+`#` (contoh: `go`, bukan `#go`).
+
+### `GET /api/hashtags/search`
+
+Autocomplete prefix. Query: `q` (wajib; nama tanpa `#`) dan `limit`
+(default 20, max 50). Hasil diurutkan jumlah video terlihat lalu nama.
+Prefix yang mengandung karakter non-tag mengembalikan array kosong (bukan
+`400`) agar UI autocomplete tidak berkedip error saat mengetik.
+
+```json
+{
+  "data": [
+    {"name": "golang", "videos_count": 12},
+    {"name": "go", "videos_count": 3}
+  ],
+  "pagination": {"next_cursor": null}
+}
+```
+
+### `GET /api/hashtags/trending`
+
+Tag teratas berdasarkan jumlah video terlihat yang dibuat dalam 24 jam
+terakhir. Query: `limit` (default 20, max 50). Hasil di-cache 60 detik per
+scope viewer (anonim / user id).
+
+### `GET /api/hashtags/:name`
+
+Metadata satu tag. `videos_count` dihitung langsung dari video yang lolos
+filter visibilitas, bukan counter denormalisasi. Nama tidak valid → `400
+VALIDATION_ERROR`; tag tidak ada → `404 NOT_FOUND`.
+
+```json
+{"data": {"name": "go", "videos_count": 7}}
+```
+
+### `GET /api/hashtags/:name/videos`
+
+List video satu tag, urut `created_at DESC, id DESC` dengan cursor opaque
+(`shared.EncodeCursor`). Query: `limit` (default 20, max 50) dan `cursor`.
+Setiap item adalah `VideoObject` lengkap (termasuk `hashtags`). Halaman
+hashtag **memasukkan video milik viewer sendiri** (berbeda dari feed);
+akun privat tetap hanya terlihat oleh owner/follower.
+
+Error: `400 VALIDATION_ERROR`, `401`, `404 NOT_FOUND`, `429 RATE_LIMITED`,
+`500`.
 
 ---
 

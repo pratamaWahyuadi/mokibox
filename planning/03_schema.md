@@ -432,6 +432,41 @@ disimpan sebagai boolean yang bisa menjadi stale.
 
 ---
 
+### `hashtags` (migration 019)
+
+Satu row per tag kanonik. Nama disimpan **tanpa** `#`, lowercase, dan
+NFC-normalized supaya `#Go`, `#GO`, dan `#go` menjadi satu tag yang sama.
+
+| Kolom | Tipe Data | Constraint | Default | Keterangan |
+|---|---|---|---|---|
+| `id` | `UUID` | Primary Key | `gen_random_uuid()` | ID tag. |
+| `name` | `TEXT` | NOT NULL, UNIQUE, CHECK 1–100 karakter, `name = lower(name)`, tidak diawali `#` | – | Nama kanonik. |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu tag pertama kali dibuat. |
+
+**Index:**
+- `idx_hashtags_name_prefix` → B-Tree `(name text_pattern_ops)` untuk
+  autocomplete prefix `LIKE 'foo%'` tanpa bergantung pada collation database.
+
+### `video_hashtags` (migration 019)
+
+Junction many-to-many antara video dan tag. Tidak ada kolom counter; jumlah
+video dihitung `COUNT(*)` dengan filter visibilitas yang sama seperti feed.
+
+| Kolom | Tipe Data | Constraint | Default | Keterangan |
+|---|---|---|---|---|
+| `video_id` | `UUID` | NOT NULL, FK → `videos.id` ON DELETE CASCADE | – | Video pemilik tag. |
+| `hashtag_id` | `UUID` | NOT NULL, FK → `hashtags.id` ON DELETE CASCADE | – | Tag yang di-link. |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu link dibuat. |
+
+**Constraint & index:**
+- Primary key `(video_id, hashtag_id)` → satu tag hanya sekali per video.
+- `idx_video_hashtags_hashtag` → `(hashtag_id, video_id)` untuk halaman
+  hashtag dan hitung trending 24 jam.
+- `tiktok_api` mendapat SELECT/INSERT/UPDATE/DELETE; `tiktok_worker` tidak
+  mendapat akses karena worker tidak membaca/menulis hashtag.
+
+---
+
 ## Catatan Penting untuk Implementasi
 
 - `likes_count`, `views_count`, dan `comments_count` adalah **denormalized counter**. Update counter harus dilakukan dalam transaksi yang sama dengan operasi insert/delete di tabel `likes` dan `comments`.
