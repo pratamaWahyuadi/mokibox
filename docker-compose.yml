@@ -173,10 +173,12 @@ services:
       # MediaMTX overrides config keys from MTX_* env vars.
       # The secret keeps the callback unreachable without it.
       MTX_AUTHHTTPADDRESS: "http://api-gateway:8080/api/live/mediamtx/auth?secret=${LIVE_AUTH_SECRET:-}"
-      # Optional extra WebRTC ICE hosts (comma-separated), e.g. a LAN IP for
-      # local demos. Include live.mokibox.my.id as well when overriding the
-      # default from deploy/mediamtx/mediamtx.yml.
-      MTX_WEBRTCADDITIONALHOSTS: ${MTX_WEBRTCADDITIONALHOSTS:-}
+      # WebRTC ICE hosts advertised in SDP answers (comma-separated). MUST be
+      # non-empty in prod: an empty MTX_* value overrides the yml default, so
+      # the answer only carries 127.0.0.1/docker IPs and browsers outside the
+      # host can never connect (WHIP 201 but ICE fails). Add a LAN IP for
+      # local demos, but keep live.mokibox.my.id in the list.
+      MTX_WEBRTCADDITIONALHOSTS: ${MTX_WEBRTCADDITIONALHOSTS:-live.mokibox.my.id}
     volumes:
       - ./deploy/mediamtx/mediamtx.yml:/mediamtx.yml:ro
       - liverecordings:/recordings
