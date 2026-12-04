@@ -40,6 +40,8 @@ func shareDetailRow(status string, private bool) db.GetVideoDetailRow {
 		Description:   nullStringFixture("Deskripsi video"),
 		Status:        status,
 		ThumbnailKey:  nullStringFixture("thumbs/" + testOwnerID.String() + "/" + testVideoID.String() + "/thumb.jpg"),
+		DownloadKey:   nullStringFixture("downloads/" + testVideoID.String() + "/video.mp4"),
+		AllowDownload: true,
 		UserID2:       testOwnerID,
 		UserUsername:  "owner",
 		UserIsPrivate: private,
@@ -106,6 +108,12 @@ func TestGetVideoDetail_AnonymousPublicReady(t *testing.T) {
 	}
 	if got.RetryCount != nil {
 		t.Errorf("anonymous detail leaked retry_count: %v", *got.RetryCount)
+	}
+	if got.CanDownload {
+		t.Error("anonymous detail can_download = true, want false")
+	}
+	if got.AllowDownload != nil {
+		t.Errorf("anonymous detail leaked allow_download: %v", *got.AllowDownload)
 	}
 	wantShare := "https://share.example.com/v/" + testVideoID.String()
 	if got.ShareURL == nil || *got.ShareURL != wantShare {
@@ -264,6 +272,50 @@ func TestGetVideoDetail_OwnerStillSeesRetryCount(t *testing.T) {
 	}
 	if !got.IsOwner {
 		t.Error("owner is_owner = false")
+	}
+	if got.AllowDownload == nil || !*got.AllowDownload {
+		t.Errorf("owner allow_download = %v, want true", got.AllowDownload)
+	}
+	if got.CanDownload {
+		t.Error("owner PROCESSING can_download = true, want false")
+	}
+}
+
+func TestGetVideoDetail_NonOwnerCanDownloadHonoursSwitch(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		allow bool
+		want  bool
+	}{
+		{name: "allowed", allow: true, want: true},
+		{name: "disabled", allow: false, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &stubUserStore{
+				getVideoDetail: func(context.Context, db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {
+					row := shareDetailRow("READY", false)
+					row.AllowDownload = tc.allow
+					return row, nil
+				},
+				getUserByID: func(context.Context, uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+			}
+			vh := newVideoHandlerForTest(store, &stubVideoTxRunner{}, newShareR2(nil), &stubEnqueuer{}, testShareCfg)
+			e := harnessAuthEcho(db.User{ID: testViewerID, IsActive: true, Username: "viewer"},
+				http.MethodGet, "/api/videos/:id", vh.GetVideoDetail)
+
+			rec := doJSON(e, http.MethodGet, "/api/videos/"+testVideoID.String(), "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+			}
+			var got VideoObject
+			decodeData(t, rec, &got)
+			if got.CanDownload != tc.want {
+				t.Errorf("can_download = %v, want %v", got.CanDownload, tc.want)
+			}
+			if got.AllowDownload != nil {
+				t.Errorf("non-owner leaked allow_download: %v", *got.AllowDownload)
+			}
+		})
 	}
 }
 

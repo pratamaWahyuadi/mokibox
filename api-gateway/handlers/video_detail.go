@@ -165,7 +165,7 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 		}
 	}
 
-	response, err := videoObjectFromDetail(ctx, h.R2, h.Cfg, row, isOwner)
+	response, err := videoObjectFromDetail(ctx, h.R2, h.Cfg, row, isOwner, hasViewer)
 	if err != nil {
 		slog.Error("presign video owner avatar failed", "err", err, "user_id", row.UserID2)
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load video avatar URL"))
@@ -188,7 +188,7 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 // into the wire VideoObject. The row carries the full
 // user join + liked_by_me so no extra queries are
 // needed.
-func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.APIConfig, r db.GetVideoDetailRow, isOwner bool) (VideoObject, error) {
+func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.APIConfig, r db.GetVideoDetailRow, isOwner, hasViewer bool) (VideoObject, error) {
 	out := VideoObject{
 		ID:            r.ID,
 		UserID:        r.UserID,
@@ -201,6 +201,8 @@ func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.AP
 		LikedByMe:     r.LikedByMe,
 		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(r.Hashtags),
+		CanDownload:   canDownload(hasViewer, isOwner, r.Status, r.DownloadKey, r.AllowDownload),
+		AllowDownload: ownerAllowDownload(isOwner, r.AllowDownload),
 	}
 	if r.Title.Valid {
 		v := r.Title.String

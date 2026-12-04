@@ -68,6 +68,7 @@ type videoStore interface {
 	UpdatePendingVideoMetadata(ctx context.Context, arg db.UpdatePendingVideoMetadataParams) (db.Video, error)
 	GetVideoDetail(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error)
 	MarkVideoDeleted(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
+	UpdateVideoDownloadPermission(ctx context.Context, arg db.UpdateVideoDownloadPermissionParams) (db.Video, error)
 }
 
 // videoTxStore is the confirm-tx body: row lock + state
@@ -101,6 +102,7 @@ type VideoHandler struct {
 type r2ObjectStore interface {
 	PresignPut(ctx context.Context, key, contentType string, expiry time.Duration) (string, error)
 	PresignGet(ctx context.Context, key string, expiry time.Duration) (string, error)
+	PresignGetAttachment(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error)
 	HeadObject(ctx context.Context, key string) (int64, error)
 	GetObject(ctx context.Context, key string, maxBytes int64) ([]byte, error)
 	PutObject(ctx context.Context, key, contentType string, body []byte) error

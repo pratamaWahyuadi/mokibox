@@ -124,7 +124,8 @@ type userProfileResponse struct {
 // activity if exposed publicly).
 type selfUserProfileResponse struct {
 	userProfileResponse
-	UsernameChangedAt *string `json:"username_changed_at"`
+	UsernameChangedAt    *string `json:"username_changed_at"`
+	DefaultAllowDownload bool    `json:"default_allow_download"`
 }
 
 // reservedUsernames are rejected as new usernames (K5,
@@ -216,7 +217,10 @@ func selfProfileFromDB(ctx context.Context, r2 r2ObjectStore, cfg *shared.APICon
 	if err != nil {
 		return selfUserProfileResponse{}, err
 	}
-	out := selfUserProfileResponse{userProfileResponse: base}
+	out := selfUserProfileResponse{
+		userProfileResponse:  base,
+		DefaultAllowDownload: u.DefaultAllowDownload,
+	}
 	if u.UsernameChangedAt.Valid {
 		v := rfc3339(u.UsernameChangedAt.Time)
 		out.UsernameChangedAt = &v
@@ -257,6 +261,10 @@ type updateMeRequest struct {
 	Bio         *string `json:"bio"          validate:"omitempty,max=500"`
 	AvatarURL   *string `json:"avatar_url"   validate:"omitempty,url,max=500"`
 	IsPrivate   *bool   `json:"is_private"`
+	// DefaultAllowDownload applies to NEW uploads only.
+	// Per-video switches are changed through
+	// PATCH /api/videos/:id/download-permission (#121).
+	DefaultAllowDownload *bool `json:"default_allow_download"`
 }
 
 // UpdateMe applies the requested profile fields via
@@ -287,11 +295,12 @@ func (h *UserHandler) UpdateMe(c echo.Context) error {
 	}
 
 	updated, err := h.Queries.UpdateUserProfile(c.Request().Context(), db.UpdateUserProfileParams{
-		ID:          user.ID,
-		DisplayName: nullStringPtr(req.DisplayName),
-		Bio:         nullStringPtr(req.Bio),
-		AvatarUrl:   nullStringPtr(req.AvatarURL),
-		IsPrivate:   nullBoolPtr(req.IsPrivate),
+		ID:                   user.ID,
+		DisplayName:          nullStringPtr(req.DisplayName),
+		Bio:                  nullStringPtr(req.Bio),
+		AvatarUrl:            nullStringPtr(req.AvatarURL),
+		IsPrivate:            nullBoolPtr(req.IsPrivate),
+		DefaultAllowDownload: nullBoolPtr(req.DefaultAllowDownload),
 	})
 	if err != nil {
 		slog.Error("update user profile failed", "err", err, "user_id", user.ID)
@@ -320,6 +329,7 @@ func (h *UserHandler) UpdateMe(c echo.Context) error {
 		PendingAvatarKey:       updated.PendingAvatarKey,
 		PendingAvatarExpiresAt: updated.PendingAvatarExpiresAt,
 		UsernameChangedAt:      updated.UsernameChangedAt,
+		DefaultAllowDownload:   updated.DefaultAllowDownload,
 	}
 	resp, err := selfProfileFromDB(c.Request().Context(), h.R2, h.Cfg, updatedUser)
 	if err != nil {
@@ -587,6 +597,8 @@ type userVideoItem struct {
 	CreatedAt       string    `json:"created_at"`
 	ThumbnailURL    *string   `json:"thumbnail_url"`
 	HLSPlaylistURL  *string   `json:"hls_playlist_url"`
+	CanDownload     bool      `json:"can_download"`
+	AllowDownload   *bool     `json:"allow_download,omitempty"`
 	LikedByMe       *bool     `json:"liked_by_me"`
 	IsOwner         bool      `json:"is_owner"`
 }
@@ -605,6 +617,10 @@ func videoToItem(v db.ListVideosByUserRow, isOwner bool) userVideoItem {
 		CreatedAt:     v.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"),
 		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(v.Hashtags),
+		// This endpoint is authenticated, so hasViewer is
+		// always true; ownership still gates the rule.
+		CanDownload:   canDownload(true, isOwner, v.Status, v.DownloadKey, v.AllowDownload),
+		AllowDownload: ownerAllowDownload(isOwner, v.AllowDownload),
 	}
 	if v.Title.Valid {
 		t := v.Title.String

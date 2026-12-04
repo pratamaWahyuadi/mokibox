@@ -426,6 +426,27 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	//                              NOT the JSON envelope)
 	e.GET("/api/videos/:id", vh.GetVideoDetail, authenticateOptional, detailRateLimit)
 	api.GET("/videos/:id/status", vh.GetVideoStatus)
+
+	// Issue #121: download surface. The GET is
+	// authenticated and carries an ADDITIONAL per-user
+	// hourly bucket on top of the generic auth limiter so
+	// download scripting cannot consume the write quota.
+	// The PATCH is the owner-only per-video switch.
+	downloadPerHour := middleware.DefaultDownloadRateLimitPerHour
+	if d.Cfg != nil && d.Cfg.DownloadRateLimitPerHour > 0 {
+		downloadPerHour = d.Cfg.DownloadRateLimitPerHour
+	}
+	downloadRateLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(downloadPerHour) / 3600.0),
+		Burst:         middleware.DownloadRateLimitBurst,
+		TTL:           2 * time.Hour,
+		SweepInterval: 10 * time.Minute,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for downloads: %v", err))
+	}
+	api.GET("/videos/:id/download", vh.DownloadVideo, downloadRateLimit)
+	api.PATCH("/videos/:id/download-permission", vh.UpdateDownloadPermission)
 	// HLS playlist lives at the SAME path but registered
 	// outside the /api group: the player (hls.js) fetches
 	// it anonymously with a ?token= media token. The

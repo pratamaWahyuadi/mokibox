@@ -76,6 +76,14 @@ type APIConfig struct {
 	// Upload intent (presigned PUT expiry)
 	PresignUploadExpiry time.Duration
 
+	// Video download (issue #121): lifetime of the
+	// presigned GET handed to the client and the per-user
+	// hourly download budget. Empty/invalid values fall
+	// back to the documented defaults without taking the
+	// gateway down.
+	DownloadURLTTL           time.Duration
+	DownloadRateLimitPerHour int
+
 	// Direct messages remain disabled unless explicitly enabled.
 	DME2EEEnabled bool
 	DMInboxTTL    time.Duration
@@ -192,6 +200,17 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, fmt.Errorf("PRESIGN_UPLOAD_EXPIRY must be > 0, got %s", expiry)
 	}
 	c.PresignUploadExpiry = expiry
+
+	// Issue #121: download URL TTL is lenient like the
+	// auth-optional rate limits - a bad env value must not
+	// prevent startup. A zero/negative value falls back to
+	// the 5 minute default.
+	downloadTTL, err := envDuration("DOWNLOAD_URL_TTL", 5*time.Minute)
+	if err != nil || downloadTTL <= 0 {
+		downloadTTL = 5 * time.Minute
+	}
+	c.DownloadURLTTL = downloadTTL
+	c.DownloadRateLimitPerHour = envIntLenient("DOWNLOAD_RATE_LIMIT_PER_HOUR", 20)
 
 	dmEnabled := false
 	if raw := os.Getenv("DM_E2EE_ENABLED"); raw != "" {
