@@ -185,6 +185,13 @@ Contoh per status:
 
 Respons `USERNAME_CHANGE_COOLDOWN` (429) juga memuat header **`Retry-After`** (detik, dihitung dari waktu database).
 
+Kode khusus download (issue #121):
+
+- `DOWNLOAD_DISABLED` → `403`. Video terlihat, tetapi owner mematikan download dan requester bukan owner.
+- `DOWNLOAD_NOT_READY` → `409`. Video terlihat, tetapi artefak MP4 belum ada (masih diproses, remux gagal, atau objek hilang).
+
+Kegagalan visibilitas pada endpoint download tetap `404 NOT_FOUND` yang identik dengan video yang tidak ada, bukan `403`.
+
 ### Username change — `PUT /api/users/me/username`
 
 Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
@@ -232,9 +239,11 @@ Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
 | GET | `/api/hashtags/:name/videos` | List video satu hashtag (cursor) | JWT opsional + `HASHTAGS_ENABLED` |
 | POST | `/api/videos/upload-intent` | Minta presigned URL upload | JWT |
 | POST | `/api/videos/confirm` | Konfirmasi upload selesai | JWT |
-| GET | `/api/videos/:id` | Detail video + signed media URL | JWT |
+| GET | `/api/videos/:id` | Detail video + signed media URL | JWT opsional (anonim = video publik) |
 | GET | `/api/videos/:id/status` | Status processing video | JWT (owner) |
 | GET | `/api/videos/:id/playlist.m3u8` | HLS playlist dengan presigned segment URL | JWT / signed token |
+| GET | `/api/videos/:id/download` | URL download MP4 (presigned, short-lived) | JWT |
+| PATCH | `/api/videos/:id/download-permission` | Switch download per-video | JWT (owner) |
 | DELETE | `/api/videos/:id` | Hapus video | JWT (owner) |
 | POST | `/api/videos/:id/like` | Like video | JWT |
 | DELETE | `/api/videos/:id/like` | Unlike video | JWT |
@@ -329,6 +338,8 @@ Untuk `GET /api/users/:id`, ditambahkan:
   "thumbnail_url": "https://r2.example.com/thumb/...?...",
   "hls_playlist_url": "https://api.example.com/api/videos/d3f4.../playlist.m3u8?token=...",
   "share_url": "https://api.example.com/v/d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+  "can_download": true,
+  "allow_download": null,
   "liked_by_me": false,
   "is_owner": false,
   "user": {
@@ -342,6 +353,10 @@ Untuk `GET /api/users/:id`, ditambahkan:
 ```
 
 Untuk video non-`READY`, `thumbnail_url`, `hls_playlist_url`, dan `share_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
+
+`can_download` (issue #121) bernilai `true` hanya jika viewer terautentikasi, video `READY`, artefak MP4 sudah ada, dan viewer adalah owner atau `allow_download=true`. Anonymous selalu `false`. Field ini selalu ada di `VideoObject` dan `UserVideoItem`.
+
+`allow_download` adalah konfigurasi owner dan **hanya muncul untuk pemilik** (`is_owner=true`); anonymous dan non-owner tidak menerima field ini. Nilainya diwarisi dari `users.default_allow_download` saat upload-intent dan bisa diubah per-video lewat `PATCH /api/videos/:id/download-permission`. Default produk: `true` (opt-out).
 
 `share_url` adalah URL kanonik `PUBLIC_WEB_URL/v/<id>` (default `API_BASE_URL`). Tidak pernah diturunkan dari header `Host`/`X-Forwarded-Host`. Hanya terisi untuk video `READY` milik akun non-privat; video akun privat dan video yang belum selesai tidak bisa dibagikan secara anonim sehingga nilainya `null`.
 
@@ -409,11 +424,14 @@ Response `200 OK`:
     "bio": "Cat lover",
     "avatar_url": "https://r2.example.com/avatars/alice.jpg",
     "is_private": false,
+    "default_allow_download": true,
     "is_active": true,
     "created_at": "2025-01-01T10:00:00Z"
   }
 }
 ```
+
+`default_allow_download` hanya muncul di profil sendiri (`SelfUserProfile`); dipakai untuk video **baru** dan tidak mengubah video lama.
 
 Error: `401`, `500`.
 
@@ -437,11 +455,12 @@ Request body:
   "display_name": "Alice W",
   "bio": "New bio",
   "avatar_url": "https://r2.example.com/avatars/alice-new.jpg",
-  "is_private": true
+  "is_private": true,
+  "default_allow_download": false
 }
 ```
 
-Semua field opsional. `username` tidak bisa diubah.
+Semua field opsional. `username` tidak bisa diubah. `default_allow_download` hanya memengaruhi upload berikutnya; video yang sudah ada tetap memakai nilai `allow_download` masing-masing (ubah lewat endpoint owner per-video).
 `avatar_url` hanya untuk URL eksternal lama. Untuk foto yang diunggah ke MokiBox gunakan endpoint upload-intent/confirm. Jika URL eksternal yang berbeda diberikan, referensi avatar R2 aktif dan upload tertunda dibersihkan. Jika `avatar_url` berisi presigned URL avatar R2 milik user yang sama (misalnya klien mengirim balik nilai dari GET), backend memperlakukannya sebagai nilai tidak berubah dan mempertahankan avatar. Klien sebaiknya tidak mengirim `avatar_url` kecuali memang mengubah URL eksternal legacy.
 
 Response `200 OK`:
@@ -455,6 +474,7 @@ Response `200 OK`:
     "bio": "New bio",
     "avatar_url": "https://r2.example.com/avatars/alice-new.jpg",
     "is_private": true,
+    "default_allow_download": false,
     "is_active": true,
     "created_at": "2025-01-01T10:00:00Z"
   }
@@ -669,6 +689,8 @@ Request body:
 ```
 
 `title` WAJIB (1–200 karakter setelah trim; whitespace-only ditolak dengan `400 VALIDATION_ERROR`), `description` opsional (maks 5000).
+
+Video baru mewarisi `users.default_allow_download` sebagai `videos.allow_download` (issue #121). Nilai itu tidak muncul di body request upload-intent.
 
 Response `201 Created` jika record `PENDING_UPLOAD` baru dibuat.  
 Response `200 OK` jika user sudah punya record `PENDING_UPLOAD` dan presigned URL baru diterbitkan.
@@ -890,6 +912,78 @@ https://r2.example.com/hls/<user_id>/<video_id>/segment1.ts?X-Amz-...
 ```
 
 Error: `401`, `404` (bukan owner / video tidak ditemukan — anti-enumerasi, bukan 403), `500`.
+
+---
+
+### `GET /api/videos/:id/download` (issue #121)
+
+Mengembalikan URL presigned berumur pendek untuk artefak MP4 khusus download. **Wajib login** (anonymous tidak boleh download).
+
+Aturan status:
+
+| Kondisi | Status |
+|---|---|
+| Video tidak ada / tidak terlihat oleh viewer (termasuk owner privat non-follower, non-`READY` untuk non-owner) | `404 NOT_FOUND` (identik, anti-enumerasi) |
+| Video terlihat, tetapi owner mematikan `allow_download` dan viewer bukan owner | `403 DOWNLOAD_DISABLED` |
+| Video terlihat, tetapi status bukan `READY` (khusus owner) atau `download_key` belum ada / objek hilang | `409 DOWNLOAD_NOT_READY` |
+| Sukses | `200` + envelope di bawah |
+
+Catatan:
+- Yang disajikan hanya artefak hasil transcode `downloads/<video_id>/video.mp4` (H.264/AAC, faststart). `source.mp4`, `r2_key`, dan object key R2 tidak pernah dikembalikan.
+- `Content-Disposition: attachment; filename="<judul-aman>-<8-char-id>.mp4"` ditanam di signature presigned; nama file dibersihkan dari karakter non-ASCII/path/CR-LF.
+- TTL URL: `DOWNLOAD_URL_TTL` (default `5m`). Rate limit per user: `DOWNLOAD_RATE_LIMIT_PER_HOUR` (default 20/jam, burst 5) pada bucket terpisah dari limiter auth umum.
+- Download dicatat sebagai structured log (video, user, owner, ukuran); tidak ada kolom `downloads_count`.
+
+Headers:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Response `200 OK`:
+
+```json
+{
+  "data": {
+    "video_id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+    "download_url": "https://r2.example.com/downloads/d3f4.../video.mp4?X-Amz-...",
+    "filename": "My-cat-video-d3f4c9e4.mp4",
+    "size_bytes": 10485760,
+    "expires_in_seconds": 300
+  }
+}
+```
+
+Error: `400` (UUID invalid), `401`, `403 DOWNLOAD_DISABLED`, `404`, `409 DOWNLOAD_NOT_READY`, `429`, `500`.
+
+---
+
+### `PATCH /api/videos/:id/download-permission` (issue #121)
+
+Switch download per-video. Hanya pemilik. Non-owner, id tidak ada, dan video `DELETED` semuanya `404` (anti-enumerasi).
+
+Request body:
+
+```json
+{
+  "allow_download": false
+}
+```
+
+`allow_download` wajib ada (boolean); field hilang → `400 VALIDATION_ERROR`.
+
+Response `200 OK`:
+
+```json
+{
+  "data": {
+    "video_id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+    "allow_download": false
+  }
+}
+```
+
+Error: `400`, `401`, `404`, `500`.
 
 ---
 
