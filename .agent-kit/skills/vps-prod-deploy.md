@@ -7,7 +7,7 @@ description: "Use when deploying stacks to a multi-tenant prod VPS."
 
 Workflow deploy stack production ke VPS multi-tenant (service
 tenant lain hidup dan tidak boleh terganggu). Stack-agnostic.
-Edge aaPanel → skill `aapanel-edge-deploy`. Provisioning Zitadel
+**Untuk MokiBox pakai runbook konkret `mokibox-vps-deploy.md` (wajib).** Edge aaPanel → lihat §6 runbook itu. Provisioning Zitadel
 → skill `zitadel`. Topologi/deploy MokiBox → skill
 `mokibox-go-shared` `references/deployment-topology.md`.
 

@@ -21,7 +21,8 @@ bagian yang tidak berlaku.
 │   ├── mokibox-go-shared.md       # konvensi Go + deployment MokiBox
 │   ├── zitadel.md                 # provisioning OIDC
 │   ├── presigned-object-urls.md   # R2 presign + CORS
-│   ├── vps-prod-deploy.md         # deploy ke VPS multi-tenant
+│   ├── vps-prod-deploy.md         # prinsip deploy ke VPS multi-tenant (umum)
+│   ├── mokibox-vps-deploy.md      # RUNBOOK deploy MokiBox ke VPS (WAJIB sebelum menyentuh VPS)
 │   ├── go-idiomatic.md            # Go idiomatik + testable
 │   ├── tdd.md                     # test-driven development
 │   ├── code-review.md             # review perubahan sejak fixed point
