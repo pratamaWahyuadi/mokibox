@@ -87,20 +87,26 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "video handler not configured"))
 	}
 
+	// Default every response (including 404/500) to no-store.
+	// Only a successful anonymous read opts into the short
+	// public cache below (#120).
+	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+
 	videoID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid video id"))
 	}
 
-	// Viewer may be nil when the auth middleware is
-	// bypassed (only happens on routes mounted
-	// outside the auth group, which is not the case
-	// for /api/videos/:id). We still treat nil as
-	// anonymous for forward-compatibility.
-	viewer, _ := middleware.UserFromContext(c)
+	// Auth is OPTIONAL on this route (#120): an anonymous
+	// caller is a valid viewer of public READY videos. A
+	// present-but-invalid token is rejected by the middleware
+	// before this handler runs.
+	viewer, hasViewer := middleware.UserFromContext(c)
 	viewerID := uuid.Nil
-	if viewer != nil {
+	if hasViewer && viewer != nil {
 		viewerID = viewer.ID
+	} else {
+		hasViewer = false
 	}
 
 	ctx := c.Request().Context()
@@ -137,7 +143,13 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 		if row.Status != "READY" {
 			return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "video not found"))
 		}
-		if row.UserIsPrivate && viewerID != uuid.Nil {
+		if owner.IsPrivate {
+			// Anonymous callers can never follow a private
+			// account: collapse to the same 404 instead of
+			// probing the follow table with uuid.Nil.
+			if !hasViewer || viewerID == uuid.Nil {
+				return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "video not found"))
+			}
 			// Private + not follower -> 404.
 			following, ferr := h.Queries.IsFollowing(ctx, db.IsFollowingParams{
 				FollowerID: viewerID,
@@ -158,6 +170,17 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 		slog.Error("presign video owner avatar failed", "err", err, "user_id", row.UserID2)
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load video avatar URL"))
 	}
+
+	// Anonymous public detail is cacheable for a short window;
+	// authenticated responses contain per-viewer fields and
+	// must never be stored by a shared cache (#120).
+	if !hasViewer {
+		c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=60")
+		c.Response().Header().Add(echo.HeaderVary, "Authorization")
+	} else {
+		c.Response().Header().Set(echo.HeaderCacheControl, "private, no-store")
+	}
+
 	return shared.RespondOK(c, response)
 }
 
@@ -170,7 +193,7 @@ func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.AP
 		ID:            r.ID,
 		UserID:        r.UserID,
 		Status:        r.Status,
-		RetryCount:    int(r.RetryCount),
+		RetryCount:    ownerRetryCount(isOwner, r.RetryCount),
 		LikesCount:    int(r.LikesCount),
 		ViewsCount:    int(r.ViewsCount),
 		CommentsCount: int(r.CommentsCount),
@@ -193,6 +216,7 @@ func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.AP
 	}
 	out.ThumbnailURL = buildThumbnailURL(ctx, r2, cfg, r.ThumbnailKey, r.Status)
 	out.HLSPlaylistURL = buildPlaylistURL(cfg, r.ID, r.Status)
+	out.ShareURL = buildShareURL(cfg, r.ID, r.Status, r.UserIsPrivate)
 	user, err := userSummaryFromRow(ctx, r2, cfg, r.UserDisplayName, r.UserAvatarUrl, r.UserAvatarKey, r.UserID2, r.UserUsername, r.UserIsPrivate)
 	if err != nil {
 		return VideoObject{}, err
