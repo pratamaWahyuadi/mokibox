@@ -73,6 +73,10 @@ dicampur dengan migrasi 009–018 yang belum terpasang.
 
 ## 4. Start production-safe
 
+> **Dokumen ini untuk provisioning awal.** Untuk update/redeploy di VPS yang sudah
+> berjalan (multi-tenant, edge aaPanel), JANGAN pakai `make up`: ikuti
+> `.agent-kit/skills/mokibox-vps-deploy.md` (tiga `-f`, per-service `--no-deps`).
+
 ```bash
 make up
 ```

@@ -53,6 +53,9 @@ mention konfliknya, bukan diam-diam pilih satu.
 - Produksi VPS deploy dari `main` (sejak 2026-11-30; dulu
   `deploy/aapanel`). Perubahan deploy-infra (compose, nginx, cert) tetap
   lewat branch fitur + PR ke `main` — tidak commit langsung di VPS.
+- **Sebelum menyentuh VPS (deploy, recreate, edit env/vhost, migrasi), baca
+  `skills/mokibox-vps-deploy.md`** dan ikuti aturannya (tiga `-f` compose, per-service
+  `--no-deps`, tanpa `make up`/`down`, snapshot tenant, backup, tanpa secret di chat).
 
 ## Deviasi dari Spec: di Patch Inline, Bukan Dicatat
 
