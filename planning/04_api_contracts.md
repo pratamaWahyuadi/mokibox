@@ -185,6 +185,13 @@ Contoh per status:
 
 Respons `USERNAME_CHANGE_COOLDOWN` (429) juga memuat header **`Retry-After`** (detik, dihitung dari waktu database).
 
+Kode khusus download (issue #121):
+
+- `DOWNLOAD_DISABLED` → `403`. Video terlihat, tetapi owner mematikan download dan requester bukan owner.
+- `DOWNLOAD_NOT_READY` → `409`. Video terlihat, tetapi artefak MP4 belum ada (masih diproses, remux gagal, atau objek hilang).
+
+Kegagalan visibilitas pada endpoint download tetap `404 NOT_FOUND` yang identik dengan video yang tidak ada, bukan `403`.
+
 ### Username change — `PUT /api/users/me/username`
 
 Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
@@ -232,9 +239,11 @@ Endpoint bagi user terautentikasi untuk mengubah username miliknya sendiri:
 | GET | `/api/hashtags/:name/videos` | List video satu hashtag (cursor) | JWT opsional + `HASHTAGS_ENABLED` |
 | POST | `/api/videos/upload-intent` | Minta presigned URL upload | JWT |
 | POST | `/api/videos/confirm` | Konfirmasi upload selesai | JWT |
-| GET | `/api/videos/:id` | Detail video + signed media URL | JWT |
+| GET | `/api/videos/:id` | Detail video + signed media URL | JWT opsional (anonim = video publik) |
 | GET | `/api/videos/:id/status` | Status processing video | JWT (owner) |
 | GET | `/api/videos/:id/playlist.m3u8` | HLS playlist dengan presigned segment URL | JWT / signed token |
+| GET | `/api/videos/:id/download` | URL download MP4 (presigned, short-lived) | JWT |
+| PATCH | `/api/videos/:id/download-permission` | Switch download per-video | JWT (owner) |
 | DELETE | `/api/videos/:id` | Hapus video | JWT (owner) |
 | POST | `/api/videos/:id/like` | Like video | JWT |
 | DELETE | `/api/videos/:id/like` | Unlike video | JWT |
@@ -322,13 +331,15 @@ Untuk `GET /api/users/:id`, ditambahkan:
   "hashtags": ["cat", "cute"],
   "duration_seconds": 45,
   "status": "READY",
-  "retry_count": 0,
   "likes_count": 12,
   "views_count": 340,
   "comments_count": 5,
   "created_at": "2025-01-01T12:00:00Z",
   "thumbnail_url": "https://r2.example.com/thumb/...?...",
   "hls_playlist_url": "https://api.example.com/api/videos/d3f4.../playlist.m3u8?token=...",
+  "share_url": "https://api.example.com/v/d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+  "can_download": true,
+  "allow_download": null,
   "liked_by_me": false,
   "is_owner": false,
   "user": {
@@ -341,7 +352,15 @@ Untuk `GET /api/users/:id`, ditambahkan:
 }
 ```
 
-Untuk video non-`READY`, `thumbnail_url` dan `hls_playlist_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
+Untuk video non-`READY`, `thumbnail_url`, `hls_playlist_url`, dan `share_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
+
+`can_download` (issue #121) bernilai `true` hanya jika viewer terautentikasi, video `READY`, artefak MP4 sudah ada, dan viewer adalah owner atau `allow_download=true`. Anonymous selalu `false`. Field ini selalu ada di `VideoObject` dan `UserVideoItem`.
+
+`allow_download` adalah konfigurasi owner dan **hanya muncul untuk pemilik** (`is_owner=true`); anonymous dan non-owner tidak menerima field ini. Nilainya diwarisi dari `users.default_allow_download` saat upload-intent dan bisa diubah per-video lewat `PATCH /api/videos/:id/download-permission`. Default produk: `true` (opt-out).
+
+`share_url` adalah URL kanonik `PUBLIC_WEB_URL/v/<id>` (default `API_BASE_URL`). Tidak pernah diturunkan dari header `Host`/`X-Forwarded-Host`. Hanya terisi untuk video `READY` milik akun non-privat; video akun privat dan video yang belum selesai tidak bisa dibagikan secara anonim sehingga nilainya `null`.
+
+`retry_count` adalah field internal dan **hanya muncul untuk pemilik video**. Respons anonymous dan non-owner tidak memuat field ini (sama seperti `r2_key` yang tidak pernah dikirim).
 
 ### CommentObject
 
@@ -405,11 +424,14 @@ Response `200 OK`:
     "bio": "Cat lover",
     "avatar_url": "https://r2.example.com/avatars/alice.jpg",
     "is_private": false,
+    "default_allow_download": true,
     "is_active": true,
     "created_at": "2025-01-01T10:00:00Z"
   }
 }
 ```
+
+`default_allow_download` hanya muncul di profil sendiri (`SelfUserProfile`); dipakai untuk video **baru** dan tidak mengubah video lama.
 
 Error: `401`, `500`.
 
@@ -433,11 +455,12 @@ Request body:
   "display_name": "Alice W",
   "bio": "New bio",
   "avatar_url": "https://r2.example.com/avatars/alice-new.jpg",
-  "is_private": true
+  "is_private": true,
+  "default_allow_download": false
 }
 ```
 
-Semua field opsional. `username` tidak bisa diubah.
+Semua field opsional. `username` tidak bisa diubah. `default_allow_download` hanya memengaruhi upload berikutnya; video yang sudah ada tetap memakai nilai `allow_download` masing-masing (ubah lewat endpoint owner per-video).
 `avatar_url` hanya untuk URL eksternal lama. Untuk foto yang diunggah ke MokiBox gunakan endpoint upload-intent/confirm. Jika URL eksternal yang berbeda diberikan, referensi avatar R2 aktif dan upload tertunda dibersihkan. Jika `avatar_url` berisi presigned URL avatar R2 milik user yang sama (misalnya klien mengirim balik nilai dari GET), backend memperlakukannya sebagai nilai tidak berubah dan mempertahankan avatar. Klien sebaiknya tidak mengirim `avatar_url` kecuali memang mengubah URL eksternal legacy.
 
 Response `200 OK`:
@@ -451,6 +474,7 @@ Response `200 OK`:
     "bio": "New bio",
     "avatar_url": "https://r2.example.com/avatars/alice-new.jpg",
     "is_private": true,
+    "default_allow_download": false,
     "is_active": true,
     "created_at": "2025-01-01T10:00:00Z"
   }
@@ -666,6 +690,8 @@ Request body:
 
 `title` WAJIB (1–200 karakter setelah trim; whitespace-only ditolak dengan `400 VALIDATION_ERROR`), `description` opsional (maks 5000).
 
+Video baru mewarisi `users.default_allow_download` sebagai `videos.allow_download` (issue #121). Nilai itu tidak muncul di body request upload-intent.
+
 Response `201 Created` jika record `PENDING_UPLOAD` baru dibuat.  
 Response `200 OK` jika user sudah punya record `PENDING_UPLOAD` dan presigned URL baru diterbitkan.
 
@@ -741,18 +767,25 @@ Error:
 
 ### `GET /api/videos/:id`
 
-Mengambil detail video.
+Mengambil detail video. **Auth opsional** (issue #120).
 
 Rules:
-- Owner: bisa akses semua status.
-- Non-owner: hanya bisa akses video `READY`, dan hanya jika akun pemilik publik atau requester sudah follow.
-- Jika video private dan bukan follower → `404`.
+- Owner (Bearer token): bisa akses semua status.
+- Non-owner login: hanya bisa akses video `READY`, dan hanya jika akun pemilik publik atau requester sudah follow. Akun privat non-follower → `404`.
+- Anonymous (tanpa header): hanya video `READY` milik akun aktif dan **non-privat**. `liked_by_me=false`, `is_owner=false`, dan `retry_count` tidak dikirim.
+- Semua kegagalan akses (tidak ada, non-`READY`, akun nonaktif, akun privat) → `404` yang identik.
+- Token yang dikirim tetapi invalid → `401` (fail-closed), bukan diperlakukan anonymous.
 
-Headers:
+Headers (opsional):
 
 ```
 Authorization: Bearer <access_token>
 ```
+
+Cache:
+- Anonymous `200`: `Cache-Control: public, max-age=60` + `Vary: Authorization`.
+- Login `200`: `Cache-Control: private, no-store`.
+- Error: `Cache-Control: no-store`.
 
 Response `200 OK`:
 
@@ -765,13 +798,13 @@ Response `200 OK`:
     "description": "Cute cat",
     "duration_seconds": 45,
     "status": "READY",
-    "retry_count": 0,
     "likes_count": 12,
     "views_count": 340,
     "comments_count": 5,
     "created_at": "2025-01-01T12:00:00Z",
     "thumbnail_url": "https://r2.example.com/thumb/...",
     "hls_playlist_url": "https://api.example.com/api/videos/d3f4.../playlist.m3u8?token=...",
+    "share_url": "https://api.example.com/v/d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
     "liked_by_me": false,
     "is_owner": false,
     "user": {
@@ -785,7 +818,26 @@ Response `200 OK`:
 }
 ```
 
-Error: `401`, `404`, `500`.
+`retry_count` hanya ada pada respons pemilik.
+
+Error: `400` (UUID invalid), `401` (token invalid), `404`, `500`.
+
+---
+
+### `GET /v/:id`
+
+Halaman **Open Graph** publik untuk pratinjau tautan (issue #120). Bukan endpoint JSON; mengembalikan HTML ringan dari gateway.
+
+- Anonymous. Hanya video `READY` milik akun aktif non-privat; selain itu `404` tanpa metadata (judul tidak bocor).
+- Memuat `og:title`, `og:description`, `og:image`, `og:type=video.other`, `og:url` kanonik, `twitter:card=summary_large_image`, dan `<link rel="canonical">`.
+- Semua teks user di-escape HTML (anti-XSS).
+- `og:image` menunjuk ke `GET /v/:id/thumbnail` (URL stabil, bukan presigned R2).
+- Jika `PUBLIC_APP_URL` di-set, manusia diarahkan ke SPA (`PUBLIC_APP_URL/v/:id`) lewat JavaScript; crawler tetap mendapat metadata karena tidak menjalankan JS.
+- `Cache-Control: public, max-age=60` pada `200`; `no-store` pada `404`.
+
+### `GET /v/:id/thumbnail`
+
+Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=86400, immutable`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
 
 ---
 
@@ -860,6 +912,78 @@ https://r2.example.com/hls/<user_id>/<video_id>/segment1.ts?X-Amz-...
 ```
 
 Error: `401`, `404` (bukan owner / video tidak ditemukan — anti-enumerasi, bukan 403), `500`.
+
+---
+
+### `GET /api/videos/:id/download` (issue #121)
+
+Mengembalikan URL presigned berumur pendek untuk artefak MP4 khusus download. **Wajib login** (anonymous tidak boleh download).
+
+Aturan status:
+
+| Kondisi | Status |
+|---|---|
+| Video tidak ada / tidak terlihat oleh viewer (termasuk owner privat non-follower, non-`READY` untuk non-owner) | `404 NOT_FOUND` (identik, anti-enumerasi) |
+| Video terlihat, tetapi owner mematikan `allow_download` dan viewer bukan owner | `403 DOWNLOAD_DISABLED` |
+| Video terlihat, tetapi status bukan `READY` (khusus owner) atau `download_key` belum ada / objek hilang | `409 DOWNLOAD_NOT_READY` |
+| Sukses | `200` + envelope di bawah |
+
+Catatan:
+- Yang disajikan hanya artefak hasil transcode `downloads/<video_id>/video.mp4` (H.264/AAC, faststart). `source.mp4`, `r2_key`, dan object key R2 tidak pernah dikembalikan.
+- `Content-Disposition: attachment; filename="<judul-aman>-<8-char-id>.mp4"` ditanam di signature presigned; nama file dibersihkan dari karakter non-ASCII/path/CR-LF.
+- TTL URL: `DOWNLOAD_URL_TTL` (default `5m`). Rate limit per user: `DOWNLOAD_RATE_LIMIT_PER_HOUR` (default 20/jam, burst 5) pada bucket terpisah dari limiter auth umum.
+- Download dicatat sebagai structured log (video, user, owner, ukuran); tidak ada kolom `downloads_count`.
+
+Headers:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Response `200 OK`:
+
+```json
+{
+  "data": {
+    "video_id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+    "download_url": "https://r2.example.com/downloads/d3f4.../video.mp4?X-Amz-...",
+    "filename": "My-cat-video-d3f4c9e4.mp4",
+    "size_bytes": 10485760,
+    "expires_in_seconds": 300
+  }
+}
+```
+
+Error: `400` (UUID invalid), `401`, `403 DOWNLOAD_DISABLED`, `404`, `409 DOWNLOAD_NOT_READY`, `429`, `500`.
+
+---
+
+### `PATCH /api/videos/:id/download-permission` (issue #121)
+
+Switch download per-video. Hanya pemilik. Non-owner, id tidak ada, dan video `DELETED` semuanya `404` (anti-enumerasi).
+
+Request body:
+
+```json
+{
+  "allow_download": false
+}
+```
+
+`allow_download` wajib ada (boolean); field hilang → `400 VALIDATION_ERROR`.
+
+Response `200 OK`:
+
+```json
+{
+  "data": {
+    "video_id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+    "allow_download": false
+  }
+}
+```
+
+Error: `400`, `401`, `404`, `500`.
 
 ---
 
@@ -943,6 +1067,104 @@ Response `200 OK`:
 ```
 
 Error: `400`, `401`, `500`.
+
+---
+
+### `GET /api/feed/for-you`
+
+**Auth: OPSIONAL.** Endpoint berada di luar grup auth `/api` dan memakai
+`middleware.AuthenticateOptional` dengan semantik yang sama seperti
+`/api/feed/home`:
+
+- **Tanpa header `Authorization`** → anonim: kandidat adalah video `READY` dari
+  akun aktif non-privat. Skor memakai popularity + freshness + jitter saja.
+- **Token valid** → kandidat sama ditambah video dari akun privat yang
+  di-follow, dan skor menambah topic affinity, author affinity, serta seen
+  penalty. Video milik viewer sendiri selalu di-exclude.
+- **Header ADA tapi token tidak valid/kedaluwarsa** → `401` fail-closed.
+
+`/api/feed/home` **tetap kronologis dan tidak berubah**; personalisasi hanya
+ada di endpoint ini. Respons memakai `Vary: Authorization` dan bucket rate
+limit opsional terpisah dengan konfigurasi `FEED_RATE_LIMIT_PER_MIN` (default
+120/menit, burst anonim 40), sehingga refresh `/for-you` tidak menghabiskan
+kuota `/home`.
+
+Query Parameters:
+
+| Nama | Tipe | Keterangan |
+|---|---|---|
+| `limit` | integer | Default 10, max 20. Nilai >20 di-cap ke 20. |
+| `cursor` | string | Opsional; ambil dari `pagination.next_cursor`. Jangan dibuat manual. |
+
+Cursor menyimpan **offset, seed ranking, dan `as_of`** dalam bentuk opaque
+base64url. Seed dan `as_of` dibekukan selama satu sesi pagination supaya
+halaman 2 dan seterusnya memberi urutan yang sama dengan halaman 1. Offset
+maksimum 200; cursor rusak atau offset di luar rentang → `400`.
+
+Response `200 OK` — bentuk sama dengan `/api/feed/home`, item adalah
+`VideoObject`. Field `score` **tidak** diekspos:
+
+```json
+{
+  "data": [
+    {
+      "id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+      "user_id": "9f7d3c86-....",
+      "title": "Hello world",
+      "status": "READY",
+      "likes_count": 2,
+      "views_count": 50,
+      "comments_count": 1,
+      "created_at": "2025-01-01T12:00:00Z",
+      "liked_by_me": false,
+      "is_owner": false,
+      "user": { "id": "9f7d3c86-....", "username": "bob" }
+    }
+  ],
+  "pagination": {
+    "next_cursor": "MTB8MDAwMDAwMDAwMDAwMDAwMHwyMDI2LTEyLTA1VDAwOjAwOjAwWg"
+  }
+}
+```
+
+`next_cursor` hanya muncul jika halaman penuh dan offset berikutnya masih
+≤200; halaman terakhir mengembalikan `null`.
+
+**Formula ranking (satu query PostgreSQL, tanpa Redis/worker/ML):**
+
+```
+score = (0.45*interest + 0.30*popularity + 0.20*freshness + 0.05*jitter)
+        * seen_penalty
+
+interest   = 0.8 * (1 - exp(-min(topic_score, 50) / 10)) + 0.2 * author_affinity
+popularity = clamp01(ln(1 + likes + 2*comments) / ln(51))
+freshness  = clamp01(exp(-umur_hari / 7))
+jitter     = deterministik 0..1 dari hashtextextended(seed_key || ':' || video_id, seed)
+seen_penalty = 0.85 jika viewer sudah punya event tonton untuk video itu, selain itu 1
+```
+
+`topic_score` menjumlahkan bobot tag dari like/view viewer, dan tiap video
+sumber dinormalisasi dengan jumlah hashtag-nya sendiri. `views_count`
+sengaja **tidak** dipakai karena masih inflatable. Like dan event tonton
+berpengaruh pada request berikutnya, tanpa precompute.
+
+**Deviasi roadmap (issue #62/P0-6 dan #63/P0-7):**
+
+- #62 mengusulkan endpoint batch `POST /api/videos/views` plus
+  `completion_count`. PR ini **tidak** menambah endpoint/kolom itu; ia
+  memperluas endpoint yang sudah ada dengan telemetri opsional dan mencatat
+  event per view secara best-effort. `views_count` tetap bisa diinflasi
+  (perilaku lama dipertahankan agar tidak breaking), karena itu ranking tidak
+  memakainya.
+- #63 mengusulkan perubahan semantik `/api/feed/home` dan komponen completion
+  yang bergantung pada #62. PR ini **tidak** mengubah `/feed/home`; ia
+  menambah `/api/feed/for-you` dengan formula di atas. Karena #62 belum
+  merged, tidak ada `completion_count`; sebagai gantinya popularity
+  (likes/comments) + interest (hashtag/author) + freshness + jitter.
+- Konsekuensi: ranking tetap 100% gratis, memakai Postgres/runtime yang ada,
+  tanpa container baru, Redis, Elasticsearch, atau layanan berbayar.
+
+Error: `400` (cursor/limit tidak valid), `401`, `500`.
 
 ---
 
@@ -1329,15 +1551,36 @@ Error:
 
 Increment `views_count`. Tidak ada deduplication per user; setiap panggilan dihitung.
 
-Video harus berstatus `READY` dan boleh diakses requester.
+Video harus berstatus `READY` dan boleh diakses requester. Sejak FYP, body
+**opsional** boleh membawa telemetri tonton; body kosong tetap berperilaku
+seperti sebelumnya.
 
 Headers:
 
 ```
 Authorization: Bearer <access_token>
+Content-Type: application/json   (hanya jika mengirim body)
 ```
 
-Tidak ada request body.
+Request body (opsional):
+
+```json
+{
+  "watch_time_ms": 4200,
+  "completed": true
+}
+```
+
+| Field | Tipe | Keterangan |
+|---|---|---|
+| `watch_time_ms` | integer | Opsional, 0..86400000 (24 jam). Di luar rentang → `400`. |
+| `completed` | boolean | Opsional, true jika ditonton sampai selesai. |
+
+Body tidak divalidasi sebagai wajib: POST tanpa body tetap `200`. Telemetri
+disimpan best-effort ke `video_view_events` **setelah** `IncrementViews`
+berhasil; kegagalan insert tidak mengubah respons sukses atau menurunkan
+`views_count`. Request dengan `watch_time_ms` tidak valid ditolak sebelum
+counter bertambah.
 
 Response `200 OK`:
 
@@ -1351,6 +1594,7 @@ Response `200 OK`:
 ```
 
 Error:
+- `400` — body/waktu tonton tidak valid.
 - `401`
 - `404` — video tidak ditemukan / tidak bisa diakses (video non-READY juga 404, anti-enumerasi).
 - `500`

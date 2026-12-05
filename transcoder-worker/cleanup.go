@@ -259,6 +259,24 @@ func (w *Worker) HandleCleanupVideo(ctx context.Context, t *asynq.Task) error {
 	if video.ThumbnailKey.Valid && video.ThumbnailKey.String != "" {
 		keys = append(keys, video.ThumbnailKey.String)
 	}
+	// Issue #121: the download artifact lives in its own
+	// deterministic per-video folder
+	// (downloads/<video_id>/video.mp4). Delete the whole
+	// prefix unconditionally: download_key may be NULL when
+	// a crashed worker uploaded the artifact but died before
+	// persisting the key, and we do not want that orphan to
+	// survive a video/account deletion.
+	downloadPrefix := "downloads/" + videoID.String() + "/"
+	if !strings.HasPrefix(downloadPrefix, "downloads/") {
+		w.Logger.Error("HandleCleanupVideo: refusing to delete, download prefix escaped downloads/",
+			"video_id", videoID, "prefix", downloadPrefix)
+		return nil
+	}
+	if err := w.R2.DeletePrefix(ctx, downloadPrefix); err != nil {
+		w.Logger.Error("HandleCleanupVideo: delete download prefix", "err", err,
+			"video_id", videoID)
+		return w.retryCleanupVideo(payload, err)
+	}
 	if err := w.R2.DeleteObjects(ctx, keys); err != nil {
 		w.Logger.Error("HandleCleanupVideo: delete raw + thumb", "err", err,
 			"keys_count", len(keys))

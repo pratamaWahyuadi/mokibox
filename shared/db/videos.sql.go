@@ -21,7 +21,7 @@ WHERE id = $1
   AND user_id = $2
   AND status = 'PENDING_UPLOAD'
   AND r2_key = $3
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type ConfirmVideoProcessingParams struct {
@@ -52,6 +52,8 @@ func (q *Queries) ConfirmVideoProcessing(ctx context.Context, arg ConfirmVideoPr
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -149,7 +151,7 @@ func (q *Queries) DeleteVideosByUser(ctx context.Context, userID uuid.UUID) erro
 }
 
 const getPendingVideoByUser = `-- name: GetPendingVideoByUser :one
-SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 FROM videos
 WHERE user_id = $1 AND status = 'PENDING_UPLOAD'
 LIMIT 1
@@ -176,12 +178,14 @@ func (q *Queries) GetPendingVideoByUser(ctx context.Context, userID uuid.UUID) (
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
 
 const getVideoByID = `-- name: GetVideoByID :one
-SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 FROM videos
 WHERE id = $1
 LIMIT 1
@@ -206,12 +210,14 @@ func (q *Queries) GetVideoByID(ctx context.Context, id uuid.UUID) (Video, error)
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
 
 const getVideoByIDForUpdate = `-- name: GetVideoByIDForUpdate :one
-SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+SELECT id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 FROM videos
 WHERE id = $1
 FOR UPDATE
@@ -237,13 +243,15 @@ func (q *Queries) GetVideoByIDForUpdate(ctx context.Context, id uuid.UUID) (Vide
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
 
 const getVideoDetail = `-- name: GetVideoDetail :one
 SELECT
-    v.id, v.user_id, v.title, v.description, v.r2_key, v.hls_prefix, v.thumbnail_key, v.duration_seconds, v.status, v.retry_count, v.likes_count, v.views_count, v.comments_count, v.created_at, v.deleted_at,
+    v.id, v.user_id, v.title, v.description, v.r2_key, v.hls_prefix, v.thumbnail_key, v.duration_seconds, v.status, v.retry_count, v.likes_count, v.views_count, v.comments_count, v.created_at, v.deleted_at, v.allow_download, v.download_key,
     u.id            AS user_id_2,
     u.zitadel_id    AS user_zitadel_id,
     u.username      AS user_username,
@@ -289,6 +297,8 @@ type GetVideoDetailRow struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
 	UserID2         uuid.UUID      `json:"user_id_2"`
 	UserZitadelID   string         `json:"user_zitadel_id"`
 	UserUsername    string         `json:"user_username"`
@@ -321,6 +331,8 @@ func (q *Queries) GetVideoDetail(ctx context.Context, arg GetVideoDetailParams) 
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 		&i.UserID2,
 		&i.UserZitadelID,
 		&i.UserUsername,
@@ -391,7 +403,7 @@ const incrementVideoRetry = `-- name: IncrementVideoRetry :one
 UPDATE videos
 SET retry_count = retry_count + 1
 WHERE id = $1 AND status IN ('PROCESSING','PENDING_UPLOAD')
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 func (q *Queries) IncrementVideoRetry(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -413,6 +425,8 @@ func (q *Queries) IncrementVideoRetry(ctx context.Context, id uuid.UUID) (Video,
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -431,9 +445,11 @@ func (q *Queries) IncrementViews(ctx context.Context, id uuid.UUID) error {
 
 const insertVideo = `-- name: InsertVideo :one
 
-INSERT INTO videos (user_id, r2_key, title, description)
-VALUES ($1, $2, $3, $4)
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+INSERT INTO videos (user_id, r2_key, title, description, allow_download)
+SELECT $1, $2, $3, $4, u.default_allow_download
+FROM users u
+WHERE u.id = $1
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type InsertVideoParams struct {
@@ -449,6 +465,9 @@ type InsertVideoParams struct {
 // for context on the per-table split.
 // =====================================================
 // Creates a new PENDING_UPLOAD row. r2_key MUST be unique.
+// allow_download is inherited from the owner's account
+// default (issue #121) so a user who disabled downloads is
+// not silently opted back in for every new upload.
 func (q *Queries) InsertVideo(ctx context.Context, arg InsertVideoParams) (Video, error) {
 	row := q.db.QueryRowContext(ctx, insertVideo,
 		arg.UserID,
@@ -473,8 +492,35 @@ func (q *Queries) InsertVideo(ctx context.Context, arg InsertVideoParams) (Video
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
+}
+
+const insertVideoViewEvent = `-- name: InsertVideoViewEvent :exec
+INSERT INTO video_view_events (user_id, video_id, watch_time_ms, completed)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertVideoViewEventParams struct {
+	UserID      uuid.UUID `json:"user_id"`
+	VideoID     uuid.UUID `json:"video_id"`
+	WatchTimeMs int32     `json:"watch_time_ms"`
+	Completed   bool      `json:"completed"`
+}
+
+// FYP signal capture. Called by POST /api/videos/:id/view
+// AFTER IncrementViews succeeds. watch_time_ms is clamped
+// by the handler; the table CHECK is the backstop.
+func (q *Queries) InsertVideoViewEvent(ctx context.Context, arg InsertVideoViewEventParams) error {
+	_, err := q.db.ExecContext(ctx, insertVideoViewEvent,
+		arg.UserID,
+		arg.VideoID,
+		arg.WatchTimeMs,
+		arg.Completed,
+	)
+	return err
 }
 
 const listFeedVideos = `-- name: ListFeedVideos :many
@@ -483,6 +529,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     u.id            AS user_id_2,
     u.username      AS user_username,
     u.display_name  AS user_display_name,
@@ -539,6 +586,8 @@ type ListFeedVideosRow struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
 	UserID2         uuid.UUID      `json:"user_id_2"`
 	UserUsername    string         `json:"user_username"`
 	UserDisplayName sql.NullString `json:"user_display_name"`
@@ -588,6 +637,8 @@ func (q *Queries) ListFeedVideos(ctx context.Context, arg ListFeedVideosParams) 
 			&i.CommentsCount,
 			&i.CreatedAt,
 			&i.DeletedAt,
+			&i.AllowDownload,
+			&i.DownloadKey,
 			&i.UserID2,
 			&i.UserUsername,
 			&i.UserDisplayName,
@@ -610,8 +661,317 @@ func (q *Queries) ListFeedVideos(ctx context.Context, arg ListFeedVideosParams) 
 	return items, nil
 }
 
+const listForYouFeedVideos = `-- name: ListForYouFeedVideos :many
+WITH engaged AS (
+    SELECT s.video_id,
+           MAX(s.like_w)::int AS like_w,
+           MAX(s.view_w)::int AS view_w
+    FROM (
+        SELECT l.video_id, 1 AS like_w, 0 AS view_w
+        FROM likes l
+        WHERE l.user_id = $4::uuid
+        UNION ALL
+        SELECT e.video_id, 0, 1
+        FROM video_view_events e
+        WHERE e.user_id = $4::uuid
+    ) s
+    GROUP BY s.video_id
+),
+source_signal AS (
+    SELECT en.video_id,
+           (2 * en.like_w + en.view_w)::float8 AS signal,
+           GREATEST(
+               (SELECT COUNT(*) FROM video_hashtags vh1 WHERE vh1.video_id = en.video_id),
+               1
+           )::float8 AS tag_count
+    FROM engaged en
+),
+tag_affinity AS (
+    SELECT vh2.hashtag_id,
+           SUM(ss.signal / ss.tag_count)::float8 AS weight
+    FROM source_signal ss
+    JOIN video_hashtags vh2 ON vh2.video_id = ss.video_id
+    GROUP BY vh2.hashtag_id
+),
+author_affinity AS (
+    SELECT sv.user_id,
+           (1 - exp(-SUM(ss.signal) / 5.0))::float8 AS affinity
+    FROM source_signal ss
+    JOIN videos sv ON sv.id = ss.video_id
+    GROUP BY sv.user_id
+),
+candidates AS (
+    SELECT
+        v.id, v.user_id, v.title, v.description, v.r2_key,
+        v.hls_prefix, v.thumbnail_key, v.duration_seconds,
+        v.status, v.retry_count, v.likes_count, v.views_count,
+        v.comments_count, v.created_at, v.deleted_at,
+        v.allow_download, v.download_key,
+        u.id            AS user_id_2,
+        u.username      AS user_username,
+        u.display_name  AS user_display_name,
+        u.avatar_url    AS user_avatar_url,
+        u.avatar_key    AS user_avatar_key,
+        u.is_private    AS user_is_private,
+        EXISTS (
+            SELECT 1 FROM likes l
+            WHERE l.video_id = v.id AND l.user_id = $4::uuid
+        ) AS liked_by_me,
+        COALESCE(
+            (SELECT array_agg(h.name ORDER BY h.name)
+             FROM video_hashtags vh
+             JOIN hashtags h ON h.id = vh.hashtag_id
+             WHERE vh.video_id = v.id),
+            ARRAY[]::text[]
+        )::text[] AS hashtags,
+        COALESCE((
+            SELECT SUM(ta.weight)
+            FROM video_hashtags vh3
+            JOIN tag_affinity ta ON ta.hashtag_id = vh3.hashtag_id
+            WHERE vh3.video_id = v.id
+        ), 0)::float8 AS topic_score,
+        COALESCE(aa.affinity, 0)::float8 AS author_affinity
+    FROM videos v
+    JOIN users u ON u.id = v.user_id
+    LEFT JOIN author_affinity aa ON aa.user_id = v.user_id
+    WHERE v.status = 'READY'
+      AND ($4::uuid IS NULL OR v.user_id <> $4::uuid)
+      AND u.is_active = TRUE
+      AND (u.is_private = FALSE
+           OR EXISTS (
+               SELECT 1 FROM follows f
+               WHERE f.follower_id = $4::uuid AND f.followee_id = u.id
+           ))
+)
+SELECT
+    c.id, c.user_id, c.title, c.description, c.r2_key,
+    c.hls_prefix, c.thumbnail_key, c.duration_seconds,
+    c.status, c.retry_count, c.likes_count, c.views_count,
+    c.comments_count, c.created_at, c.deleted_at,
+    c.allow_download, c.download_key,
+    c.user_id_2, c.user_username, c.user_display_name,
+    c.user_avatar_url, c.user_avatar_key, c.user_is_private,
+    c.liked_by_me, c.hashtags,
+    (
+        (
+            0.45 * (
+                0.8 * (1 - exp(-LEAST(c.topic_score, 50) / 10.0))
+                + 0.2 * c.author_affinity
+            )
+            + 0.30 * LEAST(1.0, GREATEST(0.0,
+                ln(1.0 + c.likes_count::float8 + 2.0 * c.comments_count::float8) / ln(51.0)
+            ))
+            + 0.20 * LEAST(1.0, GREATEST(0.0,
+                exp(-EXTRACT(EPOCH FROM ($1::timestamptz - c.created_at)) / 86400.0 / 7.0)
+            ))
+            + 0.05 * (
+                (hashtextextended(
+                    $2::text || ':' || c.id::text,
+                    $3::bigint
+                ) & 9223372036854775807)::float8 / 9223372036854775807.0
+            )
+        )
+        * CASE WHEN EXISTS (
+            SELECT 1 FROM video_view_events se
+            WHERE se.user_id = $4::uuid AND se.video_id = c.id
+        ) THEN 0.85 ELSE 1.0 END
+    )::float8 AS score
+FROM candidates c
+ORDER BY score DESC, c.id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListForYouFeedVideosParams struct {
+	AsOf       time.Time     `json:"as_of"`
+	SeedKey    string        `json:"seed_key"`
+	Seed       int64         `json:"seed"`
+	ViewerID   uuid.NullUUID `json:"viewer_id"`
+	PageOffset int32         `json:"page_offset"`
+	PageLimit  int32         `json:"page_limit"`
+}
+
+type ListForYouFeedVideosRow struct {
+	ID              uuid.UUID      `json:"id"`
+	UserID          uuid.UUID      `json:"user_id"`
+	Title           sql.NullString `json:"title"`
+	Description     sql.NullString `json:"description"`
+	R2Key           string         `json:"r2_key"`
+	HlsPrefix       sql.NullString `json:"hls_prefix"`
+	ThumbnailKey    sql.NullString `json:"thumbnail_key"`
+	DurationSeconds sql.NullInt32  `json:"duration_seconds"`
+	Status          string         `json:"status"`
+	RetryCount      int32          `json:"retry_count"`
+	LikesCount      int32          `json:"likes_count"`
+	ViewsCount      int32          `json:"views_count"`
+	CommentsCount   int32          `json:"comments_count"`
+	CreatedAt       time.Time      `json:"created_at"`
+	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
+	UserID2         uuid.UUID      `json:"user_id_2"`
+	UserUsername    string         `json:"user_username"`
+	UserDisplayName sql.NullString `json:"user_display_name"`
+	UserAvatarUrl   sql.NullString `json:"user_avatar_url"`
+	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
+	UserIsPrivate   bool           `json:"user_is_private"`
+	LikedByMe       bool           `json:"liked_by_me"`
+	Hashtags        []string       `json:"hashtags"`
+	Score           float64        `json:"score"`
+}
+
+// Request-time For-You ranking (FYP). Everything is
+// computed in one SELECT over the existing tables plus the
+// lightweight video_view_events signal table: no Redis, no
+// worker, no precomputed affinity.
+//
+// score =
+//
+//	(0.45*interest + 0.30*popularity + 0.20*freshness + 0.05*jitter)
+//	* seen_penalty
+//
+// interest      = 0.8 * (1 - exp(-min(topic_score,50)/10))
+//   - 0.2 * author_affinity
+//
+// topic_score   = sum of the viewer's per-tag engagement,
+//
+//	each source video normalised by its own
+//	hashtag count so a 10-tag video cannot
+//	dominate a 1-tag video.
+//
+// author_affinity = 1 - exp(-sum(source signal for the
+//
+//	candidate's author)/5), saturating at 1.
+//
+// popularity    = clamp01(ln(1 + likes + 2*comments) / ln(51));
+//
+//	deliberately ignores views_count so the
+//	view-tracking endpoint cannot inflate it.
+//
+// freshness     = clamp01(exp(-age_days/7)) using as_of so
+//
+//	every page of one pagination session ranks
+//	against the same clock.
+//
+// jitter        = deterministic 0..1 from
+//
+//	hashtextextended(seed_key || ':' || id, seed).
+//
+// seen_penalty  = 0.85 when the viewer already has a view
+//
+//	event for the candidate, else 1.
+//
+// Visibility mirrors ListFeedVideos: READY, active owner,
+// public or followed (viewer's own videos excluded). An
+// anonymous caller (viewer_id NULL) gets popularity +
+// freshness + jitter only and seen_penalty = 1.
+func (q *Queries) ListForYouFeedVideos(ctx context.Context, arg ListForYouFeedVideosParams) ([]ListForYouFeedVideosRow, error) {
+	rows, err := q.db.QueryContext(ctx, listForYouFeedVideos,
+		arg.AsOf,
+		arg.SeedKey,
+		arg.Seed,
+		arg.ViewerID,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListForYouFeedVideosRow{}
+	for rows.Next() {
+		var i ListForYouFeedVideosRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Title,
+			&i.Description,
+			&i.R2Key,
+			&i.HlsPrefix,
+			&i.ThumbnailKey,
+			&i.DurationSeconds,
+			&i.Status,
+			&i.RetryCount,
+			&i.LikesCount,
+			&i.ViewsCount,
+			&i.CommentsCount,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.AllowDownload,
+			&i.DownloadKey,
+			&i.UserID2,
+			&i.UserUsername,
+			&i.UserDisplayName,
+			&i.UserAvatarUrl,
+			&i.UserAvatarKey,
+			&i.UserIsPrivate,
+			&i.LikedByMe,
+			pq.Array(&i.Hashtags),
+			&i.Score,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReadyVideosMissingDownloadKey = `-- name: ListReadyVideosMissingDownloadKey :many
+SELECT id, user_id, hls_prefix
+FROM videos
+WHERE status = 'READY'
+  AND hls_prefix IS NOT NULL
+  AND hls_prefix <> ''
+  AND (download_key IS NULL OR download_key = '')
+  AND id > $1
+ORDER BY id ASC
+LIMIT $2
+`
+
+type ListReadyVideosMissingDownloadKeyParams struct {
+	ID    uuid.UUID `json:"id"`
+	Limit int32     `json:"limit"`
+}
+
+type ListReadyVideosMissingDownloadKeyRow struct {
+	ID        uuid.UUID      `json:"id"`
+	UserID    uuid.UUID      `json:"user_id"`
+	HlsPrefix sql.NullString `json:"hls_prefix"`
+}
+
+// Backfill cursor: READY rows with an HLS prefix but no
+// download artifact yet. Ordered by id for deterministic
+// keyset pagination.
+func (q *Queries) ListReadyVideosMissingDownloadKey(ctx context.Context, arg ListReadyVideosMissingDownloadKeyParams) ([]ListReadyVideosMissingDownloadKeyRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReadyVideosMissingDownloadKey, arg.ID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReadyVideosMissingDownloadKeyRow{}
+	for rows.Next() {
+		var i ListReadyVideosMissingDownloadKeyRow
+		if err := rows.Scan(&i.ID, &i.UserID, &i.HlsPrefix); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVideoKeysByUser = `-- name: ListVideoKeysByUser :many
-SELECT id, r2_key, hls_prefix, thumbnail_key
+SELECT id, r2_key, hls_prefix, thumbnail_key, download_key
 FROM videos
 WHERE user_id = $1
 `
@@ -621,6 +981,7 @@ type ListVideoKeysByUserRow struct {
 	R2Key        string         `json:"r2_key"`
 	HlsPrefix    sql.NullString `json:"hls_prefix"`
 	ThumbnailKey sql.NullString `json:"thumbnail_key"`
+	DownloadKey  sql.NullString `json:"download_key"`
 }
 
 // Returns the r2 object keys that must be deleted from R2
@@ -641,6 +1002,7 @@ func (q *Queries) ListVideoKeysByUser(ctx context.Context, userID uuid.UUID) ([]
 			&i.R2Key,
 			&i.HlsPrefix,
 			&i.ThumbnailKey,
+			&i.DownloadKey,
 		); err != nil {
 			return nil, err
 		}
@@ -661,6 +1023,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh
@@ -702,6 +1065,8 @@ type ListVideosByUserRow struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
 	Hashtags        []string       `json:"hashtags"`
 }
 
@@ -740,6 +1105,8 @@ func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserPara
 			&i.CommentsCount,
 			&i.CreatedAt,
 			&i.DeletedAt,
+			&i.AllowDownload,
+			&i.DownloadKey,
 			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err
@@ -756,7 +1123,7 @@ func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserPara
 }
 
 const listVideosEligibleForCleanup = `-- name: ListVideosEligibleForCleanup :many
-SELECT id, user_id, r2_key, hls_prefix, thumbnail_key
+SELECT id, user_id, r2_key, hls_prefix, thumbnail_key, download_key
 FROM videos
 WHERE status = 'DELETED'
   AND deleted_at < NOW() - INTERVAL '24 hours'
@@ -770,6 +1137,7 @@ type ListVideosEligibleForCleanupRow struct {
 	R2Key        string         `json:"r2_key"`
 	HlsPrefix    sql.NullString `json:"hls_prefix"`
 	ThumbnailKey sql.NullString `json:"thumbnail_key"`
+	DownloadKey  sql.NullString `json:"download_key"`
 }
 
 // NFR-13: 24-hour grace period after DELETED.
@@ -788,6 +1156,7 @@ func (q *Queries) ListVideosEligibleForCleanup(ctx context.Context, limit int32)
 			&i.R2Key,
 			&i.HlsPrefix,
 			&i.ThumbnailKey,
+			&i.DownloadKey,
 		); err != nil {
 			return nil, err
 		}
@@ -806,7 +1175,7 @@ const markVideoDeleted = `-- name: MarkVideoDeleted :one
 UPDATE videos
 SET status = 'DELETED', deleted_at = NOW()
 WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type MarkVideoDeletedParams struct {
@@ -835,6 +1204,8 @@ func (q *Queries) MarkVideoDeleted(ctx context.Context, arg MarkVideoDeletedPara
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -843,7 +1214,7 @@ const markVideoFailed = `-- name: MarkVideoFailed :one
 UPDATE videos
 SET status = 'FAILED'
 WHERE id = $1
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 func (q *Queries) MarkVideoFailed(ctx context.Context, id uuid.UUID) (Video, error) {
@@ -865,6 +1236,8 @@ func (q *Queries) MarkVideoFailed(ctx context.Context, id uuid.UUID) (Video, err
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -876,7 +1249,7 @@ SET status = 'READY',
     thumbnail_key = $3,
     duration_seconds = $4
 WHERE id = $1 AND status = 'PROCESSING'
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type MarkVideoReadyParams struct {
@@ -913,8 +1286,75 @@ func (q *Queries) MarkVideoReady(ctx context.Context, arg MarkVideoReadyParams) 
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
+}
+
+const setVideoDownloadKey = `-- name: SetVideoDownloadKey :one
+UPDATE videos
+SET download_key = $2
+WHERE id = $1 AND status = 'PROCESSING'
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
+`
+
+type SetVideoDownloadKeyParams struct {
+	ID          uuid.UUID      `json:"id"`
+	DownloadKey sql.NullString `json:"download_key"`
+}
+
+// Worker writes the download artifact key BEFORE
+// MarkVideoReady. The PROCESSING guard makes a concurrent
+// delete/retry a no-op instead of pointing a tombstoned row
+// at a fresh artifact.
+func (q *Queries) SetVideoDownloadKey(ctx context.Context, arg SetVideoDownloadKeyParams) (Video, error) {
+	row := q.db.QueryRowContext(ctx, setVideoDownloadKey, arg.ID, arg.DownloadKey)
+	var i Video
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Description,
+		&i.R2Key,
+		&i.HlsPrefix,
+		&i.ThumbnailKey,
+		&i.DurationSeconds,
+		&i.Status,
+		&i.RetryCount,
+		&i.LikesCount,
+		&i.ViewsCount,
+		&i.CommentsCount,
+		&i.CreatedAt,
+		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
+	)
+	return i, err
+}
+
+const setVideoDownloadKeyIfReady = `-- name: SetVideoDownloadKeyIfReady :execrows
+UPDATE videos
+SET download_key = $2
+WHERE id = $1
+  AND status = 'READY'
+  AND (download_key IS NULL OR download_key = '')
+`
+
+type SetVideoDownloadKeyIfReadyParams struct {
+	ID          uuid.UUID      `json:"id"`
+	DownloadKey sql.NullString `json:"download_key"`
+}
+
+// Backfill path: only fills a READY row that has no key yet,
+// so two concurrent backfill runs cannot clobber a key that
+// already points at an uploaded artifact.
+func (q *Queries) SetVideoDownloadKeyIfReady(ctx context.Context, arg SetVideoDownloadKeyIfReadyParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setVideoDownloadKeyIfReady, arg.ID, arg.DownloadKey)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updatePendingVideoMetadata = `-- name: UpdatePendingVideoMetadata :one
@@ -922,7 +1362,7 @@ UPDATE videos
 SET title = $2,
     description = $3
 WHERE id = $1 AND status = 'PENDING_UPLOAD'
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type UpdatePendingVideoMetadataParams struct {
@@ -958,6 +1398,8 @@ func (q *Queries) UpdatePendingVideoMetadata(ctx context.Context, arg UpdatePend
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -966,7 +1408,7 @@ const updatePendingVideoR2Key = `-- name: UpdatePendingVideoR2Key :one
 UPDATE videos
 SET r2_key = $2
 WHERE id = $1 AND status = 'PENDING_UPLOAD'
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 type UpdatePendingVideoR2KeyParams struct {
@@ -996,6 +1438,48 @@ func (q *Queries) UpdatePendingVideoR2Key(ctx context.Context, arg UpdatePending
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
+	)
+	return i, err
+}
+
+const updateVideoDownloadPermission = `-- name: UpdateVideoDownloadPermission :one
+UPDATE videos
+SET allow_download = $2
+WHERE id = $1 AND user_id = $3 AND status <> 'DELETED'
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
+`
+
+type UpdateVideoDownloadPermissionParams struct {
+	ID            uuid.UUID `json:"id"`
+	AllowDownload bool      `json:"allow_download"`
+	UserID        uuid.UUID `json:"user_id"`
+}
+
+// Owner-only per-video switch. DELETED rows are excluded so
+// the endpoint cannot resurrect state for a tombstone.
+func (q *Queries) UpdateVideoDownloadPermission(ctx context.Context, arg UpdateVideoDownloadPermissionParams) (Video, error) {
+	row := q.db.QueryRowContext(ctx, updateVideoDownloadPermission, arg.ID, arg.AllowDownload, arg.UserID)
+	var i Video
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Description,
+		&i.R2Key,
+		&i.HlsPrefix,
+		&i.ThumbnailKey,
+		&i.DurationSeconds,
+		&i.Status,
+		&i.RetryCount,
+		&i.LikesCount,
+		&i.ViewsCount,
+		&i.CommentsCount,
+		&i.CreatedAt,
+		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }
@@ -1004,7 +1488,7 @@ const updateVideoToProcessing = `-- name: UpdateVideoToProcessing :one
 UPDATE videos
 SET status = 'PROCESSING', retry_count = 0
 WHERE id = $1
-RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at
+RETURNING id, user_id, title, description, r2_key, hls_prefix, thumbnail_key, duration_seconds, status, retry_count, likes_count, views_count, comments_count, created_at, deleted_at, allow_download, download_key
 `
 
 // Used by the retry path: set status back to PROCESSING
@@ -1028,6 +1512,8 @@ func (q *Queries) UpdateVideoToProcessing(ctx context.Context, id uuid.UUID) (Vi
 		&i.CommentsCount,
 		&i.CreatedAt,
 		&i.DeletedAt,
+		&i.AllowDownload,
+		&i.DownloadKey,
 	)
 	return i, err
 }

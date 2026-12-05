@@ -75,6 +75,17 @@ const (
 	// at confirm. 400.
 	CodeUploadSizeInvalid ErrorCode = "UPLOAD_SIZE_INVALID"
 
+	// CodeDownloadDisabled is returned when a viewer can see
+	// a READY video but the owner has switched per-video
+	// downloads off. 403 (the resource is visible, the
+	// action is denied).
+	CodeDownloadDisabled ErrorCode = "DOWNLOAD_DISABLED"
+
+	// CodeDownloadNotReady is returned when a visible video
+	// does not have a downloadable MP4 artifact yet (still
+	// processing, missing key, or worker remux failed). 409.
+	CodeDownloadNotReady ErrorCode = "DOWNLOAD_NOT_READY"
+
 	// CodeSelfFollowNotAllowed is returned when a user
 	// tries to follow themselves. 400.
 	CodeSelfFollowNotAllowed ErrorCode = "SELF_FOLLOW_NOT_ALLOWED"
@@ -150,6 +161,8 @@ var knownErrorCodes = []ErrorCode{
 	CodeVideoNotReady,
 	CodeUploadMissing,
 	CodeUploadSizeInvalid,
+	CodeDownloadDisabled,
+	CodeDownloadNotReady,
 	CodeSelfFollowNotAllowed,
 	CodeWebhookInvalidSignature,
 	CodeWebhookEventUnsupported,
@@ -178,6 +191,8 @@ var (
 	ErrVideoNotReady          = errors.New("video not ready")
 	ErrUploadMissing          = errors.New("upload missing")
 	ErrUploadSizeInvalid      = errors.New("upload size invalid")
+	ErrDownloadDisabled       = errors.New("download disabled")
+	ErrDownloadNotReady       = errors.New("download not ready")
 	ErrSelfFollow             = errors.New("self follow not allowed")
 	ErrWebhookSignature       = errors.New("webhook invalid signature")
 	ErrWebhookEvent           = errors.New("webhook event unsupported")
@@ -218,6 +233,10 @@ func httpStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrUploadSizeInvalid):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrDownloadDisabled):
+		return http.StatusForbidden
+	case errors.Is(err, ErrDownloadNotReady):
+		return http.StatusConflict
 	case errors.Is(err, ErrSelfFollow):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrWebhookSignature):
@@ -259,12 +278,12 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusBadRequest
 	case CodeUnauthorized, CodeWebhookInvalidSignature:
 		return http.StatusUnauthorized
-	case CodeForbidden:
+	case CodeForbidden, CodeDownloadDisabled:
 		return http.StatusForbidden
 	case CodeNotFound:
 		return http.StatusNotFound
 	case CodeVideoStatusConflict, CodeAvatarUploadConflict, CodeMarketplaceConflict, CodeVideoNotReady, CodeUploadMissing,
-		CodeDMDeviceStale, CodeDMKeyUnavailable, CodeDMIdempotencyConflict, CodeDMInboxFull:
+		CodeDownloadNotReady, CodeDMDeviceStale, CodeDMKeyUnavailable, CodeDMIdempotencyConflict, CodeDMInboxFull:
 		return http.StatusConflict
 	case CodeRateLimited, CodeUsernameChangeCooldown:
 		return http.StatusTooManyRequests
@@ -302,6 +321,10 @@ func codeFor(err error) ErrorCode {
 		return CodeUploadMissing
 	case errors.Is(err, ErrUploadSizeInvalid):
 		return CodeUploadSizeInvalid
+	case errors.Is(err, ErrDownloadDisabled):
+		return CodeDownloadDisabled
+	case errors.Is(err, ErrDownloadNotReady):
+		return CodeDownloadNotReady
 	case errors.Is(err, ErrSelfFollow):
 		return CodeSelfFollowNotAllowed
 	case errors.Is(err, ErrWebhookSignature):

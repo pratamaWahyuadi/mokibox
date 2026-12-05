@@ -195,6 +195,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     u.id            AS user_id_2,
     u.username      AS user_username,
     u.display_name  AS user_display_name,
@@ -255,6 +256,8 @@ type ListVideosByHashtagRow struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
 	UserID2         uuid.UUID      `json:"user_id_2"`
 	UserUsername    string         `json:"user_username"`
 	UserDisplayName sql.NullString `json:"user_display_name"`
@@ -299,6 +302,8 @@ func (q *Queries) ListVideosByHashtag(ctx context.Context, arg ListVideosByHasht
 			&i.CommentsCount,
 			&i.CreatedAt,
 			&i.DeletedAt,
+			&i.AllowDownload,
+			&i.DownloadKey,
 			&i.UserID2,
 			&i.UserUsername,
 			&i.UserDisplayName,

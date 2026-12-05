@@ -84,7 +84,7 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (zitadel_id, username, display_name)
 VALUES ($1, $2, $3)
 ON CONFLICT (zitadel_id) DO NOTHING
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
 `
 
 type CreateUserParams struct {
@@ -113,6 +113,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 	)
 	return i, err
 }
@@ -122,7 +123,7 @@ UPDATE users
 SET is_active  = FALSE,
     deleted_at = COALESCE(deleted_at, NOW())
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
 `
 
 // Triggered by webhook event user.deactivated.
@@ -144,6 +145,7 @@ func (q *Queries) DeactivateUser(ctx context.Context, id uuid.UUID) (User, error
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 	)
 	return i, err
 }
@@ -168,7 +170,7 @@ func (q *Queries) GetUserAvatarKeys(ctx context.Context, id uuid.UUID) (GetUserA
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
 FROM users
 WHERE users.id = $1
 LIMIT 1
@@ -192,13 +194,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 	)
 	return i, err
 }
 
 const getUserByZitadelID = `-- name: GetUserByZitadelID :one
 
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
 FROM users
 WHERE zitadel_id = $1
 LIMIT 1
@@ -231,13 +234,14 @@ func (q *Queries) GetUserByZitadelID(ctx context.Context, zitadelID string) (Use
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 	)
 	return i, err
 }
 
 const getUserProfileWithStats = `-- name: GetUserProfileWithStats :one
 SELECT
-    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at,
+    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at, u.default_allow_download,
     (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS follower_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
     EXISTS (
@@ -270,6 +274,7 @@ type GetUserProfileWithStatsRow struct {
 	PendingAvatarKey       sql.NullString `json:"pending_avatar_key"`
 	PendingAvatarExpiresAt sql.NullTime   `json:"pending_avatar_expires_at"`
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
+	DefaultAllowDownload   bool           `json:"default_allow_download"`
 	FollowerCount          int64          `json:"follower_count"`
 	FollowingCount         int64          `json:"following_count"`
 	IsFollowing            bool           `json:"is_following"`
@@ -297,6 +302,7 @@ func (q *Queries) GetUserProfileWithStats(ctx context.Context, arg GetUserProfil
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 		&i.FollowerCount,
 		&i.FollowingCount,
 		&i.IsFollowing,
@@ -426,7 +432,7 @@ SET is_active     = FALSE,
     pending_avatar_key = NULL,
     pending_avatar_expires_at = NULL
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
 `
 
 // Triggered by user.removed. Username is replaced with a
@@ -450,6 +456,7 @@ func (q *Queries) TombstoneUser(ctx context.Context, id uuid.UUID) (User, error)
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
 	)
 	return i, err
 }
@@ -463,7 +470,8 @@ SET
     avatar_key                = CASE WHEN $4 IS NOT NULL THEN NULL ELSE users.avatar_key END,
     pending_avatar_key        = CASE WHEN $4 IS NOT NULL THEN NULL ELSE users.pending_avatar_key END,
     pending_avatar_expires_at = CASE WHEN $4 IS NOT NULL THEN NULL ELSE users.pending_avatar_expires_at END,
-    is_private                = COALESCE($5,                users.is_private)
+    is_private                = COALESCE($5,                users.is_private),
+    default_allow_download    = COALESCE($6,    users.default_allow_download)
 FROM (
     SELECT u.id, u.avatar_key, u.pending_avatar_key
     FROM users AS u
@@ -485,16 +493,18 @@ RETURNING users.id,
           users.avatar_key,
           users.pending_avatar_key,
           users.pending_avatar_expires_at,
+          users.default_allow_download,
           previous.avatar_key AS previous_avatar_key,
           previous.pending_avatar_key AS previous_pending_avatar_key
 `
 
 type UpdateUserProfileParams struct {
-	ID          uuid.UUID      `json:"id"`
-	DisplayName sql.NullString `json:"display_name"`
-	Bio         sql.NullString `json:"bio"`
-	AvatarUrl   sql.NullString `json:"avatar_url"`
-	IsPrivate   sql.NullBool   `json:"is_private"`
+	ID                   uuid.UUID      `json:"id"`
+	DisplayName          sql.NullString `json:"display_name"`
+	Bio                  sql.NullString `json:"bio"`
+	AvatarUrl            sql.NullString `json:"avatar_url"`
+	IsPrivate            sql.NullBool   `json:"is_private"`
+	DefaultAllowDownload sql.NullBool   `json:"default_allow_download"`
 }
 
 type UpdateUserProfileRow struct {
@@ -512,6 +522,7 @@ type UpdateUserProfileRow struct {
 	AvatarKey                sql.NullString `json:"avatar_key"`
 	PendingAvatarKey         sql.NullString `json:"pending_avatar_key"`
 	PendingAvatarExpiresAt   sql.NullTime   `json:"pending_avatar_expires_at"`
+	DefaultAllowDownload     bool           `json:"default_allow_download"`
 	PreviousAvatarKey        sql.NullString `json:"previous_avatar_key"`
 	PreviousPendingAvatarKey sql.NullString `json:"previous_pending_avatar_key"`
 }
@@ -524,6 +535,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		arg.Bio,
 		arg.AvatarUrl,
 		arg.IsPrivate,
+		arg.DefaultAllowDownload,
 	)
 	var i UpdateUserProfileRow
 	err := row.Scan(
@@ -541,6 +553,7 @@ func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfilePa
 		&i.AvatarKey,
 		&i.PendingAvatarKey,
 		&i.PendingAvatarExpiresAt,
+		&i.DefaultAllowDownload,
 		&i.PreviousAvatarKey,
 		&i.PreviousPendingAvatarKey,
 	)

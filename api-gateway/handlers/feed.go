@@ -147,7 +147,7 @@ func (h *FeedHandler) HomeFeed(c echo.Context) error {
 
 	items := make([]VideoObject, 0, len(rows))
 	for _, r := range rows {
-		item, err := videoObjectFromFeedRow(ctx, h.R2, h.Cfg, r)
+		item, err := videoObjectFromFeedRow(ctx, h.R2, h.Cfg, r, viewerID, hasViewer)
 		if err != nil {
 			slog.Error("presign feed owner avatar failed", "err", err, "user_id", r.UserID2)
 			return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load feed avatar URLs"))
@@ -170,19 +170,21 @@ func (h *FeedHandler) HomeFeed(c echo.Context) error {
 // for a viewer the feed excludes their own videos
 // upstream (v.user_id <> viewer), and an anonymous caller
 // is never the owner.
-func videoObjectFromFeedRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.APIConfig, r db.ListFeedVideosRow) (VideoObject, error) {
+func videoObjectFromFeedRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.APIConfig, r db.ListFeedVideosRow, viewerID uuid.UUID, hasViewer bool) (VideoObject, error) {
+	isOwner := hasViewer && r.UserID == viewerID
 	out := VideoObject{
 		ID:            r.ID,
 		UserID:        r.UserID,
 		Status:        r.Status,
-		RetryCount:    int(r.RetryCount),
 		LikesCount:    int(r.LikesCount),
 		ViewsCount:    int(r.ViewsCount),
 		CommentsCount: int(r.CommentsCount),
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
-		IsOwner:       false, // feed excludes self
+		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(r.Hashtags),
+		CanDownload:   canDownload(hasViewer, isOwner, r.Status, r.DownloadKey, r.AllowDownload),
+		AllowDownload: ownerAllowDownload(isOwner, r.AllowDownload),
 	}
 	if r.Title.Valid {
 		v := r.Title.String
@@ -198,6 +200,7 @@ func videoObjectFromFeedRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.A
 	}
 	out.ThumbnailURL = buildThumbnailURL(ctx, r2, cfg, r.ThumbnailKey, r.Status)
 	out.HLSPlaylistURL = buildPlaylistURL(cfg, r.ID, r.Status)
+	out.ShareURL = buildShareURL(cfg, r.ID, r.Status, r.UserIsPrivate)
 	user, err := userSummaryFromRow(ctx, r2, cfg, r.UserDisplayName, r.UserAvatarUrl, r.UserAvatarKey, r.UserID2, r.UserUsername, r.UserIsPrivate)
 	if err != nil {
 		return VideoObject{}, err

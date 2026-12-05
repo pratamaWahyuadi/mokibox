@@ -54,6 +54,7 @@ type stubSocialStore struct {
 	getCommentByID      func(ctx context.Context, id uuid.UUID) (db.GetCommentByIDRow, error)
 	listCommentsByVideo func(ctx context.Context, arg db.ListCommentsByVideoParams) ([]db.ListCommentsByVideoRow, error)
 	incrementViews      func(ctx context.Context, id uuid.UUID) error
+	insertViewEvent     func(ctx context.Context, arg db.InsertVideoViewEventParams) error
 }
 
 func (s *stubSocialStore) GetVideoByID(ctx context.Context, id uuid.UUID) (db.Video, error) {
@@ -96,6 +97,13 @@ func (s *stubSocialStore) IncrementViews(ctx context.Context, id uuid.UUID) erro
 		return errors.New("stubSocialStore: incrementViews not scripted")
 	}
 	return s.incrementViews(ctx, id)
+}
+
+func (s *stubSocialStore) InsertVideoViewEvent(ctx context.Context, arg db.InsertVideoViewEventParams) error {
+	if s.insertViewEvent == nil {
+		return nil // optional signal: unscripted tests keep working
+	}
+	return s.insertViewEvent(ctx, arg)
 }
 
 // stubSocialTx records every tx-body call and can script
@@ -598,6 +606,75 @@ func TestTrackView_HappyPathIncrements(t *testing.T) {
 	decodeData(t, rec, &got)
 	if got.VideoID != testVideoID || got.ViewsCount != 10 {
 		t.Errorf("viewObject = %+v, want views_count=10", got)
+	}
+}
+
+func TestTrackView_RecordsWatchTelemetry(t *testing.T) {
+	store := &stubSocialStore{
+		getVideoByID:   func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:    func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		incrementViews: func(ctx context.Context, id uuid.UUID) error { return nil },
+	}
+	var got db.InsertVideoViewEventParams
+	store.insertViewEvent = func(_ context.Context, arg db.InsertVideoViewEventParams) error {
+		got = arg
+		return nil
+	}
+	runner := &stubTxRunner{tx: &stubSocialTx{}}
+	sh := newSocialHandlerForTest(store, runner)
+	e := newSocialTestEcho(store, runner, viewerUser(), http.MethodPost, "/api/videos/:id/view", sh.TrackView)
+
+	rec := doJSON(e, http.MethodPost, "/api/videos/"+testVideoID.String()+"/view",
+		`{"watch_time_ms":4200,"completed":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if got.UserID != viewerUser().ID || got.VideoID != testVideoID {
+		t.Errorf("event identity = %+v", got)
+	}
+	if got.WatchTimeMs != 4200 || !got.Completed {
+		t.Errorf("event telemetry = %+v", got)
+	}
+}
+
+func TestTrackView_RejectsOutOfRangeWatchTime(t *testing.T) {
+	incremented := false
+	store := &stubSocialStore{
+		getVideoByID:   func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:    func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		incrementViews: func(ctx context.Context, id uuid.UUID) error { incremented = true; return nil },
+	}
+	runner := &stubTxRunner{tx: &stubSocialTx{}}
+	sh := newSocialHandlerForTest(store, runner)
+	e := newSocialTestEcho(store, runner, viewerUser(), http.MethodPost, "/api/videos/:id/view", sh.TrackView)
+
+	rec := doJSON(e, http.MethodPost, "/api/videos/"+testVideoID.String()+"/view",
+		`{"watch_time_ms":-1}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	if incremented {
+		t.Error("invalid telemetry must be rejected before IncrementViews")
+	}
+}
+
+func TestTrackView_RejectsMalformedJSONBody(t *testing.T) {
+	incremented := false
+	store := &stubSocialStore{
+		getVideoByID:   func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:    func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		incrementViews: func(ctx context.Context, id uuid.UUID) error { incremented = true; return nil },
+	}
+	runner := &stubTxRunner{tx: &stubSocialTx{}}
+	sh := newSocialHandlerForTest(store, runner)
+	e := newSocialTestEcho(store, runner, viewerUser(), http.MethodPost, "/api/videos/:id/view", sh.TrackView)
+
+	rec := doJSON(e, http.MethodPost, "/api/videos/"+testVideoID.String()+"/view", `{`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	if incremented {
+		t.Error("malformed JSON must be rejected before IncrementViews")
 	}
 }
 

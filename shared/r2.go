@@ -221,6 +221,37 @@ func (c *R2Client) PresignGet(ctx context.Context, key string, expiry time.Durat
 	return req.URL, nil
 }
 
+// PresignGetAttachment is PresignGet with response overrides
+// baked into the signature so the browser downloads the
+// object instead of trying to play it inline. filename MUST
+// already be sanitized by the caller (ASCII letters, digits,
+// dot, dash, underscore only): the value is embedded in a
+// Content-Disposition header that R2 returns verbatim.
+func (c *R2Client) PresignGetAttachment(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error) {
+	if key == "" {
+		return "", fmt.Errorf("PresignGetAttachment: key is empty")
+	}
+	if filename == "" {
+		return "", fmt.Errorf("PresignGetAttachment: filename is empty")
+	}
+	if contentType == "" {
+		return "", fmt.Errorf("PresignGetAttachment: contentType is empty")
+	}
+	if expiry <= 0 {
+		return "", fmt.Errorf("PresignGetAttachment: expiry must be > 0")
+	}
+	req, err := c.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(c.bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(fmt.Sprintf("attachment; filename=%q", filename)),
+		ResponseContentType:        aws.String(contentType),
+	}, s3.WithPresignExpires(expiry))
+	if err != nil {
+		return "", fmt.Errorf("PresignGetAttachment: presign: %w", err)
+	}
+	return req.URL, nil
+}
+
 // HeadObject returns the size in bytes of the object at
 // key. It is used by /confirm to validate that the
 // uploaded file is within the 1 KB - 200 MB allow-list
