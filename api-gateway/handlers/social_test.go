@@ -658,6 +658,26 @@ func TestTrackView_RejectsOutOfRangeWatchTime(t *testing.T) {
 	}
 }
 
+func TestTrackView_RejectsMalformedJSONBody(t *testing.T) {
+	incremented := false
+	store := &stubSocialStore{
+		getVideoByID:   func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:    func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		incrementViews: func(ctx context.Context, id uuid.UUID) error { incremented = true; return nil },
+	}
+	runner := &stubTxRunner{tx: &stubSocialTx{}}
+	sh := newSocialHandlerForTest(store, runner)
+	e := newSocialTestEcho(store, runner, viewerUser(), http.MethodPost, "/api/videos/:id/view", sh.TrackView)
+
+	rec := doJSON(e, http.MethodPost, "/api/videos/"+testVideoID.String()+"/view", `{`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	if incremented {
+		t.Error("malformed JSON must be rejected before IncrementViews")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // CreateComment
 // ---------------------------------------------------------------------------

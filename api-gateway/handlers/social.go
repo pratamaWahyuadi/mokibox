@@ -346,7 +346,7 @@ func (h *SocialHandler) TrackView(c echo.Context) error {
 	ctx := c.Request().Context()
 
 	var req trackViewRequest
-	if c.Request().ContentLength > 0 {
+	if c.Request().ContentLength > 0 || strings.Contains(c.Request().Header.Get(echo.HeaderContentType), "json") {
 		if err := c.Bind(&req); err != nil {
 			return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid JSON body"))
 		}
