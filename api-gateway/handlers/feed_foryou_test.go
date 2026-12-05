@@ -180,10 +180,17 @@ func TestForYouFeed_InvalidCursorAndLimit(t *testing.T) {
 		"/api/feed/for-you?cursor=not-a-cursor",
 		"/api/feed/for-you?limit=0",
 		"/api/feed/for-you?limit=abc",
+		"/api/feed/for-you?limit=10abc",
+		"/api/feed/for-you?limit=10.5",
 		"/api/feed/for-you?cursor=" + shared.EncodeForYouCursor(shared.ForYouCursor{
 			Offset: forYouMaxOffset + 1,
 			Seed:   1,
 			AsOf:   time.Now().UTC(),
+		}),
+		"/api/feed/for-you?cursor=" + shared.EncodeForYouCursor(shared.ForYouCursor{
+			Offset: 10,
+			Seed:   1,
+			AsOf:   time.Time{},
 		}),
 	}
 	for _, target := range cases {

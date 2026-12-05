@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -103,6 +104,9 @@ func (h *ForYouHandler) ForYouFeed(c echo.Context) error {
 	}
 	if cur.Offset > forYouMaxOffset {
 		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "cursor offset out of range"))
+	}
+	if cur.Offset > 0 && cur.AsOf.IsZero() {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid cursor"))
 	}
 
 	// First page: mint a session seed and freeze the ranking
@@ -202,8 +206,8 @@ func parseForYouLimit(raw string) (int, error) {
 	if raw == "" {
 		return forYouDefaultLimit, nil
 	}
-	var n int
-	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil {
+	n, err := strconv.Atoi(raw)
+	if err != nil {
 		return 0, fmt.Errorf("limit must be an integer")
 	}
 	if n <= 0 {
