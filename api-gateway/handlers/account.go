@@ -273,7 +273,7 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		if err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("list Marketplace image keys: %v", err))
 		}
-		r2Keys = make([]string, 0, 3*len(rows)+2)
+		r2Keys = make([]string, 0, 4*len(rows)+2)
 		if avatarKeys.AvatarKey.Valid && avatarKeys.AvatarKey.String != "" {
 			r2Keys = append(r2Keys, avatarKeys.AvatarKey.String)
 		}
@@ -284,6 +284,9 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 			r2Keys = append(r2Keys, r.R2Key)
 			if r.ThumbnailKey.Valid && r.ThumbnailKey.String != "" {
 				r2Keys = append(r2Keys, r.ThumbnailKey.String)
+			}
+			if r.DownloadKey.Valid && r.DownloadKey.String != "" {
+				r2Keys = append(r2Keys, r.DownloadKey.String)
 			}
 			// hls_prefix is a folder, not a single
 			// key. The worker's DeletePrefix path

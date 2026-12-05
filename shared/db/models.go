@@ -211,6 +211,7 @@ type User struct {
 	PendingAvatarKey       sql.NullString `json:"pending_avatar_key"`
 	PendingAvatarExpiresAt sql.NullTime   `json:"pending_avatar_expires_at"`
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
+	DefaultAllowDownload   bool           `json:"default_allow_download"`
 }
 
 type Video struct {
@@ -229,6 +230,9 @@ type Video struct {
 	CommentsCount   int32          `json:"comments_count"`
 	CreatedAt       time.Time      `json:"created_at"`
 	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	// R2 key of the dedicated MP4 download artifact; NULL until generated.
+	DownloadKey sql.NullString `json:"download_key"`
 }
 
 type VideoHashtag struct {

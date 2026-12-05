@@ -82,6 +82,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     u.id            AS user_id_2,
     u.username      AS user_username,
     u.display_name  AS user_display_name,

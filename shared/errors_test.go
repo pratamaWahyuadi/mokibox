@@ -81,6 +81,8 @@ var allErrorCodes = map[ErrorCode]int{
 	CodeVideoNotReady:           http.StatusConflict,
 	CodeUploadMissing:           http.StatusConflict,
 	CodeUploadSizeInvalid:       http.StatusBadRequest,
+	CodeDownloadDisabled:        http.StatusForbidden,
+	CodeDownloadNotReady:        http.StatusConflict,
 	CodeSelfFollowNotAllowed:    http.StatusBadRequest,
 	CodeWebhookInvalidSignature: http.StatusUnauthorized,
 	CodeWebhookEventUnsupported: http.StatusBadRequest,

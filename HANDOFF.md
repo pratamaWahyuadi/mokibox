@@ -1,5 +1,81 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-04 — Video download (issue #121)
+
+Backend-only; satu migrasi DB baru, tanpa dependensi/container baru.
+
+- Migrasi `020_video_downloads.sql` (idempoten, `IF NOT EXISTS`): menambah
+  `users.default_allow_download` (default `TRUE`), `videos.allow_download`
+  (default `TRUE`), dan `videos.download_key` (nullable). Jalankan **sebelum**
+  gateway baru naik karena query baru membaca ketiga kolom.
+- Worker kini membuat artefak `downloads/<video_id>/video.mp4` (H.264/AAC,
+  `-c copy -movflags +faststart`, bukan re-encode) sebelum `MarkVideoReady`.
+  Kegagalan remux/upload bersifat non-fatal: video tetap `READY`, tetapi
+  `download_key` NULL dan `can_download=false`.
+- Endpoint baru:
+  - `GET /api/videos/:id/download` (JWT) → presigned GET TTL
+    `DOWNLOAD_URL_TTL` (default `5m`) dengan
+    `Content-Disposition: attachment; filename="<judul-aman>-<id8>.mp4"`.
+    `403 DOWNLOAD_DISABLED` = video terlihat tapi owner mematikan download;
+    `409 DOWNLOAD_NOT_READY` = artefak belum ada; kegagalan visibilitas tetap
+    `404` identik. Rate limit per user `DOWNLOAD_RATE_LIMIT_PER_HOUR`
+    (default 20/jam, burst 5), bucket terpisah.
+  - `PATCH /api/videos/:id/download-permission` (owner) — switch per-video.
+- `VideoObject`/`UserVideoItem` mendapat `can_download` (selalu ada, selalu
+  `false` untuk anonymous) dan `allow_download` (**hanya owner**). Video baru
+  mewarisi `users.default_allow_download`; video lama tidak berubah otomatis.
+- `PUT /api/users/me` menerima `default_allow_download` (hanya untuk upload
+  berikutnya) dan `SelfUserProfile` mengembalikannya.
+- **Video READY lama** tidak punya artefak MP4. Jalankan backfill (remux HLS
+  720p, karena raw upload sudah dihapus):
+  ```bash
+  # dry-run dulu
+  WORKER_DATABASE_URL=... R2_ACCOUNT_ID=... R2_ACCESS_KEY_ID=... \
+  R2_SECRET_ACCESS_KEY=... R2_BUCKET=... R2_ENDPOINT=... \
+    go run ./scripts/backfill_downloads -dry-run
+  # lalu tanpa -dry-run; aman diulang (READY + download_key IS NULL)
+  ```
+  Sampai backfill selesai, video lama tampil tanpa tombol download
+  (`can_download=false`) — bukan error.
+- **Env baru (opsional):** `DOWNLOAD_URL_TTL` (default `5m`),
+  `DOWNLOAD_RATE_LIMIT_PER_HOUR` (default `20`). Sudah diteruskan
+  `docker-compose.yml`.
+- **Urutan deploy:** backup `pg_dump` → migrasi `020` → build/recreate
+  `mokibox-api-gateway` + `transcoder-worker` (tanpa `--no-deps` bila image
+  worker berubah) → backfill dry-run → backfill → smoke download 1 video lama
+  dan 1 video baru. Tidak perlu mengubah nginx: endpoint berada di bawah
+  `/api/` yang sudah diproxy.
+- Cleanup akun/video menghapus prefix `downloads/<video_id>/`; artefak tidak
+  menjadi orphan. Download hanya dicatat sebagai structured log (tidak ada
+  kolom counter baru).
+
+## Update 2026-12-04 — Public video share / Open Graph (issue #120)
+
+Backend-only; tidak ada migrasi DB, tidak ada dependensi baru.
+
+- `GET /api/videos/:id` kini **auth opsional**. Anonymous hanya melihat video
+  `READY` milik akun aktif non-privat; `liked_by_me`/`is_owner` selalu `false`,
+  `retry_count` dihilangkan. Semua kegagalan tetap `404` identik.
+- `VideoObject.share_url` = `<PUBLIC_WEB_URL>/v/<id>` (default `API_BASE_URL`),
+  hanya terisi untuk `READY` + owner non-privat. Tidak pernah memakai header
+  `Host`, jadi host spoofing tidak bisa mencemari tautan.
+- `GET /v/<id>` menyajikan HTML Open Graph/Twitter + canonical yang di-escape
+  (anti-XSS), `GET /v/<id>/thumbnail` menyajikan JPEG stabil (bukan presigned
+  R2 yang kedaluwarsa). `404` tanpa metadata untuk video yang tidak boleh
+  dibagikan. Jika `PUBLIC_APP_URL` diisi, manusia diarahkan ke
+  `<PUBLIC_APP_URL>/v/<id>`; crawler tetap mendapat metadata.
+- Cache: anonymous detail `public, max-age=60` + `Vary: Authorization`;
+  login `private, no-store`; error & 404 `no-store`; thumbnail
+  `max-age=86400, immutable`.
+- **Env baru (opsional di `.env`):** `PUBLIC_WEB_URL`, `PUBLIC_APP_URL`
+  (keduanya sudah diteruskan `docker-compose.yml`; kosong = fallback aman).
+- **Wajib di edge prod:** selain `/api/`, vhost `api.mokibox.my.id` harus
+  mem-proxy `/v/` ke `api-gateway:8080`. Tanpa itu share link 404 di nginx.
+  Salinan compose ada di `deploy/nginx/default.conf`; aaPanel diedit manual.
+- Rate limit anonymous detail/share memakai konfigurasi feed
+  (`FEED_RATE_LIMIT_PER_MIN`) dengan bucket terpisah, sehingga membuka share
+  link tidak menghabiskan kuota home feed.
+
 ## Update 2026-12-03 — Status deploy aktual Chat/Live/Marketplace (diverifikasi read-only)
 
 zyone men-deploy tumpukan #97–#104 ke VPS pada 2026-12-02 (HEAD VPS `5c602fa` = `main`).

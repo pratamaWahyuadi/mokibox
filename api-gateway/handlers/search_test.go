@@ -44,6 +44,9 @@ func (m *mockR2Store) PresignPut(ctx context.Context, key, contentType string, e
 func (m *mockR2Store) PresignGet(ctx context.Context, key string, expiry time.Duration) (string, error) {
 	return "https://r2.example.com/get/" + key, nil
 }
+func (m *mockR2Store) PresignGetAttachment(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error) {
+	return "https://r2.example.com/download/" + key, nil
+}
 func (m *mockR2Store) HeadObject(ctx context.Context, key string) (int64, error) {
 	return 1024, nil
 }
