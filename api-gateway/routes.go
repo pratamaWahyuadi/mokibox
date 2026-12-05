@@ -261,6 +261,20 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for feed: %v", err))
 	}
 
+	// FYP: the For-You feed gets its own optional-auth bucket
+	// with the same env rate/burst as the home feed. A client
+	// refreshing /for-you cannot exhaust the chronological
+	// /home quota, and vice versa.
+	forYouRateLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(feedPerMin) / 60.0),
+		Burst:         middleware.FeedRateLimitBurstAnon,
+		TTL:           10 * time.Minute,
+		SweepInterval: 5 * time.Minute,
+	}, trustedProxyCIDRs)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for for-you feed: %v", err))
+	}
+
 	// Issue #120: /api/videos/:id became auth-optional and the
 	// public /v/* share surface is anonymous. Reuse the feed
 	// rate/burst configuration but give it a separate bucket so
@@ -388,6 +402,16 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewFeedHandler: %v", err))
 	}
 	e.GET("/api/feed/home", fh.HomeFeed, authenticateOptional, feedRateLimit)
+
+	// FYP: request-time personalised ranking. /api/feed/home
+	// stays chronological; this endpoint ranks the same
+	// visible READY set and honours the same auth-optional
+	// semantics (absent header -> anonymous).
+	fyh, err := handlers.NewForYouHandler(d.Queries, d.R2, d.Cfg)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewForYouHandler: %v", err))
+	}
+	e.GET("/api/feed/for-you", fyh.ForYouFeed, authenticateOptional, forYouRateLimit)
 
 	searchH, err := handlers.NewSearchHandler(d.Queries, d.R2, d.Cfg)
 	if err != nil {

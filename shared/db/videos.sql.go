@@ -498,6 +498,31 @@ func (q *Queries) InsertVideo(ctx context.Context, arg InsertVideoParams) (Video
 	return i, err
 }
 
+const insertVideoViewEvent = `-- name: InsertVideoViewEvent :exec
+INSERT INTO video_view_events (user_id, video_id, watch_time_ms, completed)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertVideoViewEventParams struct {
+	UserID      uuid.UUID `json:"user_id"`
+	VideoID     uuid.UUID `json:"video_id"`
+	WatchTimeMs int32     `json:"watch_time_ms"`
+	Completed   bool      `json:"completed"`
+}
+
+// FYP signal capture. Called by POST /api/videos/:id/view
+// AFTER IncrementViews succeeds. watch_time_ms is clamped
+// by the handler; the table CHECK is the backstop.
+func (q *Queries) InsertVideoViewEvent(ctx context.Context, arg InsertVideoViewEventParams) error {
+	_, err := q.db.ExecContext(ctx, insertVideoViewEvent,
+		arg.UserID,
+		arg.VideoID,
+		arg.WatchTimeMs,
+		arg.Completed,
+	)
+	return err
+}
+
 const listFeedVideos = `-- name: ListFeedVideos :many
 SELECT
     v.id, v.user_id, v.title, v.description, v.r2_key,
@@ -622,6 +647,266 @@ func (q *Queries) ListFeedVideos(ctx context.Context, arg ListFeedVideosParams) 
 			&i.UserIsPrivate,
 			&i.LikedByMe,
 			pq.Array(&i.Hashtags),
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listForYouFeedVideos = `-- name: ListForYouFeedVideos :many
+WITH engaged AS (
+    SELECT s.video_id,
+           MAX(s.like_w)::int AS like_w,
+           MAX(s.view_w)::int AS view_w
+    FROM (
+        SELECT l.video_id, 1 AS like_w, 0 AS view_w
+        FROM likes l
+        WHERE l.user_id = $4::uuid
+        UNION ALL
+        SELECT e.video_id, 0, 1
+        FROM video_view_events e
+        WHERE e.user_id = $4::uuid
+    ) s
+    GROUP BY s.video_id
+),
+source_signal AS (
+    SELECT en.video_id,
+           (2 * en.like_w + en.view_w)::float8 AS signal,
+           GREATEST(
+               (SELECT COUNT(*) FROM video_hashtags vh1 WHERE vh1.video_id = en.video_id),
+               1
+           )::float8 AS tag_count
+    FROM engaged en
+),
+tag_affinity AS (
+    SELECT vh2.hashtag_id,
+           SUM(ss.signal / ss.tag_count)::float8 AS weight
+    FROM source_signal ss
+    JOIN video_hashtags vh2 ON vh2.video_id = ss.video_id
+    GROUP BY vh2.hashtag_id
+),
+author_affinity AS (
+    SELECT sv.user_id,
+           (1 - exp(-SUM(ss.signal) / 5.0))::float8 AS affinity
+    FROM source_signal ss
+    JOIN videos sv ON sv.id = ss.video_id
+    GROUP BY sv.user_id
+),
+candidates AS (
+    SELECT
+        v.id, v.user_id, v.title, v.description, v.r2_key,
+        v.hls_prefix, v.thumbnail_key, v.duration_seconds,
+        v.status, v.retry_count, v.likes_count, v.views_count,
+        v.comments_count, v.created_at, v.deleted_at,
+        v.allow_download, v.download_key,
+        u.id            AS user_id_2,
+        u.username      AS user_username,
+        u.display_name  AS user_display_name,
+        u.avatar_url    AS user_avatar_url,
+        u.avatar_key    AS user_avatar_key,
+        u.is_private    AS user_is_private,
+        EXISTS (
+            SELECT 1 FROM likes l
+            WHERE l.video_id = v.id AND l.user_id = $4::uuid
+        ) AS liked_by_me,
+        COALESCE(
+            (SELECT array_agg(h.name ORDER BY h.name)
+             FROM video_hashtags vh
+             JOIN hashtags h ON h.id = vh.hashtag_id
+             WHERE vh.video_id = v.id),
+            ARRAY[]::text[]
+        )::text[] AS hashtags,
+        COALESCE((
+            SELECT SUM(ta.weight)
+            FROM video_hashtags vh3
+            JOIN tag_affinity ta ON ta.hashtag_id = vh3.hashtag_id
+            WHERE vh3.video_id = v.id
+        ), 0)::float8 AS topic_score,
+        COALESCE(aa.affinity, 0)::float8 AS author_affinity
+    FROM videos v
+    JOIN users u ON u.id = v.user_id
+    LEFT JOIN author_affinity aa ON aa.user_id = v.user_id
+    WHERE v.status = 'READY'
+      AND ($4::uuid IS NULL OR v.user_id <> $4::uuid)
+      AND u.is_active = TRUE
+      AND (u.is_private = FALSE
+           OR EXISTS (
+               SELECT 1 FROM follows f
+               WHERE f.follower_id = $4::uuid AND f.followee_id = u.id
+           ))
+)
+SELECT
+    c.id, c.user_id, c.title, c.description, c.r2_key,
+    c.hls_prefix, c.thumbnail_key, c.duration_seconds,
+    c.status, c.retry_count, c.likes_count, c.views_count,
+    c.comments_count, c.created_at, c.deleted_at,
+    c.allow_download, c.download_key,
+    c.user_id_2, c.user_username, c.user_display_name,
+    c.user_avatar_url, c.user_avatar_key, c.user_is_private,
+    c.liked_by_me, c.hashtags,
+    (
+        (
+            0.45 * (
+                0.8 * (1 - exp(-LEAST(c.topic_score, 50) / 10.0))
+                + 0.2 * c.author_affinity
+            )
+            + 0.30 * LEAST(1.0, GREATEST(0.0,
+                ln(1.0 + c.likes_count::float8 + 2.0 * c.comments_count::float8) / ln(51.0)
+            ))
+            + 0.20 * LEAST(1.0, GREATEST(0.0,
+                exp(-EXTRACT(EPOCH FROM ($1::timestamptz - c.created_at)) / 86400.0 / 7.0)
+            ))
+            + 0.05 * (
+                (hashtextextended(
+                    $2::text || ':' || c.id::text,
+                    $3::bigint
+                ) & 9223372036854775807)::float8 / 9223372036854775807.0
+            )
+        )
+        * CASE WHEN EXISTS (
+            SELECT 1 FROM video_view_events se
+            WHERE se.user_id = $4::uuid AND se.video_id = c.id
+        ) THEN 0.85 ELSE 1.0 END
+    )::float8 AS score
+FROM candidates c
+ORDER BY score DESC, c.id DESC
+LIMIT $6 OFFSET $5
+`
+
+type ListForYouFeedVideosParams struct {
+	AsOf       time.Time     `json:"as_of"`
+	SeedKey    string        `json:"seed_key"`
+	Seed       int64         `json:"seed"`
+	ViewerID   uuid.NullUUID `json:"viewer_id"`
+	PageOffset int32         `json:"page_offset"`
+	PageLimit  int32         `json:"page_limit"`
+}
+
+type ListForYouFeedVideosRow struct {
+	ID              uuid.UUID      `json:"id"`
+	UserID          uuid.UUID      `json:"user_id"`
+	Title           sql.NullString `json:"title"`
+	Description     sql.NullString `json:"description"`
+	R2Key           string         `json:"r2_key"`
+	HlsPrefix       sql.NullString `json:"hls_prefix"`
+	ThumbnailKey    sql.NullString `json:"thumbnail_key"`
+	DurationSeconds sql.NullInt32  `json:"duration_seconds"`
+	Status          string         `json:"status"`
+	RetryCount      int32          `json:"retry_count"`
+	LikesCount      int32          `json:"likes_count"`
+	ViewsCount      int32          `json:"views_count"`
+	CommentsCount   int32          `json:"comments_count"`
+	CreatedAt       time.Time      `json:"created_at"`
+	DeletedAt       sql.NullTime   `json:"deleted_at"`
+	AllowDownload   bool           `json:"allow_download"`
+	DownloadKey     sql.NullString `json:"download_key"`
+	UserID2         uuid.UUID      `json:"user_id_2"`
+	UserUsername    string         `json:"user_username"`
+	UserDisplayName sql.NullString `json:"user_display_name"`
+	UserAvatarUrl   sql.NullString `json:"user_avatar_url"`
+	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
+	UserIsPrivate   bool           `json:"user_is_private"`
+	LikedByMe       bool           `json:"liked_by_me"`
+	Hashtags        []string       `json:"hashtags"`
+	Score           float64        `json:"score"`
+}
+
+// Request-time For-You ranking (FYP). Everything is
+// computed in one SELECT over the existing tables plus the
+// lightweight video_view_events signal table: no Redis, no
+// worker, no precomputed affinity.
+//
+// score =
+//
+//	(0.45*interest + 0.30*popularity + 0.20*freshness + 0.05*jitter)
+//	* seen_penalty
+//
+// interest      = 0.8 * (1 - exp(-min(topic_score,50)/10))
+//   - 0.2 * author_affinity
+//
+// topic_score   = sum of the viewer's per-tag engagement,
+//
+//	each source video normalised by its own
+//	hashtag count so a 10-tag video cannot
+//	dominate a 1-tag video.
+//
+// author_affinity = 1 - exp(-sum(source signal for the
+//
+//	candidate's author)/5), saturating at 1.
+//
+// popularity    = clamp01(ln(1 + likes + 2*comments) / ln(51));
+//
+//	deliberately ignores views_count so the
+//	view-tracking endpoint cannot inflate it.
+//
+// freshness     = clamp01(exp(-age_days/7)) using as_of so
+//
+//	every page of one pagination session ranks
+//	against the same clock.
+//
+// jitter        = deterministic 0..1 from
+//
+//	hashtextextended(seed_key || ':' || id, seed).
+//
+// seen_penalty  = 0.85 when the viewer already has a view
+//
+//	event for the candidate, else 1.
+//
+// Visibility mirrors ListFeedVideos: READY, active owner,
+// public or followed (viewer's own videos excluded). An
+// anonymous caller (viewer_id NULL) gets popularity +
+// freshness + jitter only and seen_penalty = 1.
+func (q *Queries) ListForYouFeedVideos(ctx context.Context, arg ListForYouFeedVideosParams) ([]ListForYouFeedVideosRow, error) {
+	rows, err := q.db.QueryContext(ctx, listForYouFeedVideos,
+		arg.AsOf,
+		arg.SeedKey,
+		arg.Seed,
+		arg.ViewerID,
+		arg.PageOffset,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListForYouFeedVideosRow{}
+	for rows.Next() {
+		var i ListForYouFeedVideosRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Title,
+			&i.Description,
+			&i.R2Key,
+			&i.HlsPrefix,
+			&i.ThumbnailKey,
+			&i.DurationSeconds,
+			&i.Status,
+			&i.RetryCount,
+			&i.LikesCount,
+			&i.ViewsCount,
+			&i.CommentsCount,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.AllowDownload,
+			&i.DownloadKey,
+			&i.UserID2,
+			&i.UserUsername,
+			&i.UserDisplayName,
+			&i.UserAvatarUrl,
+			&i.UserAvatarKey,
+			&i.UserIsPrivate,
+			&i.LikedByMe,
+			pq.Array(&i.Hashtags),
+			&i.Score,
 		); err != nil {
 			return nil, err
 		}
