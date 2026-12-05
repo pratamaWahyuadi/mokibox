@@ -241,6 +241,12 @@ services:
       R2_BUCKET:           ${R2_BUCKET}
       R2_ENDPOINT:         ${R2_ENDPOINT}
       API_BASE_URL:        ${API_BASE_URL}
+      # Issue #120: canonical origin for share links/OG pages and the
+      # optional SPA hand-off target. Empty PUBLIC_WEB_URL falls back
+      # to API_BASE_URL at startup; empty PUBLIC_APP_URL keeps the OG
+      # page for humans too (crawlers are unaffected).
+      PUBLIC_WEB_URL:      ${PUBLIC_WEB_URL:-}
+      PUBLIC_APP_URL:      ${PUBLIC_APP_URL:-}
       MEDIA_TOKEN_SECRET:  ${MEDIA_TOKEN_SECRET}
       MEDIA_TOKEN_TTL:     ${MEDIA_TOKEN_TTL}
       PRESIGN_UPLOAD_EXPIRY: ${PRESIGN_UPLOAD_EXPIRY}

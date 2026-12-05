@@ -322,13 +322,13 @@ Untuk `GET /api/users/:id`, ditambahkan:
   "hashtags": ["cat", "cute"],
   "duration_seconds": 45,
   "status": "READY",
-  "retry_count": 0,
   "likes_count": 12,
   "views_count": 340,
   "comments_count": 5,
   "created_at": "2025-01-01T12:00:00Z",
   "thumbnail_url": "https://r2.example.com/thumb/...?...",
   "hls_playlist_url": "https://api.example.com/api/videos/d3f4.../playlist.m3u8?token=...",
+  "share_url": "https://api.example.com/v/d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
   "liked_by_me": false,
   "is_owner": false,
   "user": {
@@ -341,7 +341,11 @@ Untuk `GET /api/users/:id`, ditambahkan:
 }
 ```
 
-Untuk video non-`READY`, `thumbnail_url` dan `hls_playlist_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
+Untuk video non-`READY`, `thumbnail_url`, `hls_playlist_url`, dan `share_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
+
+`share_url` adalah URL kanonik `PUBLIC_WEB_URL/v/<id>` (default `API_BASE_URL`). Tidak pernah diturunkan dari header `Host`/`X-Forwarded-Host`. Hanya terisi untuk video `READY` milik akun non-privat; video akun privat dan video yang belum selesai tidak bisa dibagikan secara anonim sehingga nilainya `null`.
+
+`retry_count` adalah field internal dan **hanya muncul untuk pemilik video**. Respons anonymous dan non-owner tidak memuat field ini (sama seperti `r2_key` yang tidak pernah dikirim).
 
 ### CommentObject
 
@@ -741,18 +745,25 @@ Error:
 
 ### `GET /api/videos/:id`
 
-Mengambil detail video.
+Mengambil detail video. **Auth opsional** (issue #120).
 
 Rules:
-- Owner: bisa akses semua status.
-- Non-owner: hanya bisa akses video `READY`, dan hanya jika akun pemilik publik atau requester sudah follow.
-- Jika video private dan bukan follower → `404`.
+- Owner (Bearer token): bisa akses semua status.
+- Non-owner login: hanya bisa akses video `READY`, dan hanya jika akun pemilik publik atau requester sudah follow. Akun privat non-follower → `404`.
+- Anonymous (tanpa header): hanya video `READY` milik akun aktif dan **non-privat**. `liked_by_me=false`, `is_owner=false`, dan `retry_count` tidak dikirim.
+- Semua kegagalan akses (tidak ada, non-`READY`, akun nonaktif, akun privat) → `404` yang identik.
+- Token yang dikirim tetapi invalid → `401` (fail-closed), bukan diperlakukan anonymous.
 
-Headers:
+Headers (opsional):
 
 ```
 Authorization: Bearer <access_token>
 ```
+
+Cache:
+- Anonymous `200`: `Cache-Control: public, max-age=60` + `Vary: Authorization`.
+- Login `200`: `Cache-Control: private, no-store`.
+- Error: `Cache-Control: no-store`.
 
 Response `200 OK`:
 
@@ -765,13 +776,13 @@ Response `200 OK`:
     "description": "Cute cat",
     "duration_seconds": 45,
     "status": "READY",
-    "retry_count": 0,
     "likes_count": 12,
     "views_count": 340,
     "comments_count": 5,
     "created_at": "2025-01-01T12:00:00Z",
     "thumbnail_url": "https://r2.example.com/thumb/...",
     "hls_playlist_url": "https://api.example.com/api/videos/d3f4.../playlist.m3u8?token=...",
+    "share_url": "https://api.example.com/v/d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
     "liked_by_me": false,
     "is_owner": false,
     "user": {
@@ -785,7 +796,26 @@ Response `200 OK`:
 }
 ```
 
-Error: `401`, `404`, `500`.
+`retry_count` hanya ada pada respons pemilik.
+
+Error: `400` (UUID invalid), `401` (token invalid), `404`, `500`.
+
+---
+
+### `GET /v/:id`
+
+Halaman **Open Graph** publik untuk pratinjau tautan (issue #120). Bukan endpoint JSON; mengembalikan HTML ringan dari gateway.
+
+- Anonymous. Hanya video `READY` milik akun aktif non-privat; selain itu `404` tanpa metadata (judul tidak bocor).
+- Memuat `og:title`, `og:description`, `og:image`, `og:type=video.other`, `og:url` kanonik, `twitter:card=summary_large_image`, dan `<link rel="canonical">`.
+- Semua teks user di-escape HTML (anti-XSS).
+- `og:image` menunjuk ke `GET /v/:id/thumbnail` (URL stabil, bukan presigned R2).
+- Jika `PUBLIC_APP_URL` di-set, manusia diarahkan ke SPA (`PUBLIC_APP_URL/v/:id`) lewat JavaScript; crawler tetap mendapat metadata karena tidak menjalankan JS.
+- `Cache-Control: public, max-age=60` pada `200`; `no-store` pada `404`.
+
+### `GET /v/:id/thumbnail`
+
+Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=86400, immutable`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
 
 ---
 
