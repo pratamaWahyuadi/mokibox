@@ -476,6 +476,37 @@ video dihitung `COUNT(*)` dengan filter visibilitas yang sama seperti feed.
 
 ---
 
+### `video_view_events` (migration 021)
+
+Sinyal tonton ringan untuk For-You feed. Satu row per panggilan
+`POST /api/videos/:id/view` yang membawa telemetri (atau default 0/false).
+Tidak ada dedup per user di write path; query ranking yang merangkum multiple
+row per `(user_id, video_id)`. `videos.views_count` tetap counter publik dan
+**tidak** dipakai ranking karena masih bisa diinflasi.
+
+| Kolom | Tipe Data | Constraint | Default | Keterangan |
+|---|---|---|---|---|
+| `id` | `BIGSERIAL` | Primary Key | – | ID event. |
+| `user_id` | `UUID` | NOT NULL, FK → `users.id` ON DELETE CASCADE | – | Penonton. |
+| `video_id` | `UUID` | NOT NULL, FK → `videos.id` ON DELETE CASCADE | – | Video yang ditonton. |
+| `watch_time_ms` | `INTEGER` | NOT NULL, CHECK `>= 0` | `0` | Durasi tonton; handler membatasi 0..24 jam. |
+| `completed` | `BOOLEAN` | NOT NULL | `FALSE` | True jika ditonton sampai selesai. |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu event; bahan engagement terbaru. |
+
+**Index:**
+- `idx_video_view_events_user_video` → `(user_id, video_id)` untuk seen
+  penalty dan rangkuman interaksi.
+- `idx_video_view_events_user_created` → `(user_id, created_at DESC)` untuk
+  mengambil sinyal terbaru satu viewer.
+- `idx_video_view_events_video` → `(video_id)` untuk cascade dan pembersihan.
+
+`tiktok_api` mendapat SELECT/INSERT/UPDATE/DELETE; `tiktok_worker` tidak
+mendapat akses. Tidak ada tabel affinity/impression terpisah dan tidak ada
+precompute: ranking dihitung saat request. Row lama boleh dipangkas oleh job
+retensi tanpa mengubah kontrak baca.
+
+---
+
 ## Catatan Penting untuk Implementasi
 
 - `likes_count`, `views_count`, dan `comments_count` adalah **denormalized counter**. Update counter harus dilakukan dalam transaksi yang sama dengan operasi insert/delete di tabel `likes` dan `comments`.

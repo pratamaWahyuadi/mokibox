@@ -1,5 +1,42 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-05 — For-You feed ringan (FYP)
+
+Backend-only; satu migrasi DB baru, tanpa dependensi/container/Redis/ML baru,
+tanpa layanan berbayar. Personalisasi dihitung saat request memakai Postgres
+yang sudah ada.
+
+- Migrasi `021_video_view_events.sql` (idempoten, `IF NOT EXISTS`): tabel
+  `video_view_events` (`user_id`, `video_id`, `watch_time_ms`, `completed`,
+  `created_at`) + index `(user_id, video_id)`, `(user_id, created_at DESC)`,
+  `(video_id)`. Grant ke `tiktok_api` (termasuk sequence) dan revoke dari
+  `tiktok_worker`. Jalankan **sebelum** gateway baru naik.
+- Endpoint baru `GET /api/feed/for-you` (auth opsional, bucket rate limit
+  terpisah dari `/api/feed/home`, `FEED_RATE_LIMIT_PER_MIN`). `/api/feed/home`
+  tetap kronologis dan tidak berubah.
+- Ranking satu query PostgreSQL:
+  `0.45*interest + 0.30*popularity + 0.20*freshness + 0.05*jitter`, dikali
+  `seen_penalty` 0.85. Interest = topic affinity (like/view per hashtag,
+  dinormalisasi jumlah tag video sumber) + author affinity; popularity memakai
+  likes/comments dan **tidak** memakai `views_count`; freshness decay 7 hari;
+  jitter deterministik per seed. Cursor opaque membekukan offset, seed, dan
+  `as_of` selama sesi pagination (limit max 20, offset max 200).
+- `POST /api/videos/:id/view` menerima body opsional
+  `{watch_time_ms, completed}` (0..24 jam). Counter lama tetap bertambah;
+  insert event best-effort setelah `IncrementViews` sukses. Like/view
+  memengaruhi ranking pada request berikutnya.
+- Swagger diperbarui lewat `scripts/local/add_fyp_swagger.py` (pola yang sama
+  dengan share/download). Dokumen kontrak: `planning/04_api_contracts.md` §5
+  dan §9; skema: `planning/03_schema.md`.
+- **Deviasi roadmap** (#62/P0-6, #63/P0-7): tidak ada endpoint batch
+  `POST /api/videos/views`, `completion_count`, atau perubahan
+  `/api/feed/home`. #62 belum merged, jadi ranking tidak memakai completion;
+  `views_count` sengaja diabaikan karena masih inflatable. Ini trade-off
+  sadar untuk tetap gratis dan ringan, dan didokumentasikan di kontrak API.
+- Deploy: backup DB → apply migrasi 021 (sekali; aman dijalankan ulang) →
+  rebuild/recreate **hanya** `mokibox-api-gateway`. Worker tidak butuh restart.
+  Tidak ada env baru wajib.
+
 ## Update 2026-12-04 — Video download (issue #121)
 
 Backend-only; satu migrasi DB baru, tanpa dependensi/container baru.
