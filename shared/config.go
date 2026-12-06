@@ -5,6 +5,7 @@ package shared
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -27,6 +28,18 @@ const (
 type APIConfig struct {
 	// HTTP
 	APIBaseURL string // e.g. https://api.example.com
+
+	// PublicWebURL is the canonical origin used for share links
+	// and Open Graph pages (https://api.example.com/v/<id>).
+	// It is deliberately independent of the request Host header
+	// so a caller cannot poison a share URL. When empty it
+	// defaults to APIBaseURL (issue #120).
+	PublicWebURL string
+	// PublicAppURL is the SPA origin that human visitors are
+	// redirected to from the /v/<id> share page. It is optional:
+	// when empty the OG page is served to everyone (crawler-safe
+	// but no human hand-off).
+	PublicAppURL string
 
 	// Database (role tiktok_api)
 	DatabaseURL string
@@ -155,7 +168,9 @@ type WorkerConfig struct {
 // required is absent; never panics.
 func LoadAPI() (*APIConfig, error) {
 	c := &APIConfig{
-		APIBaseURL:              os.Getenv("API_BASE_URL"),
+		APIBaseURL:              strings.TrimRight(os.Getenv("API_BASE_URL"), "/"),
+		PublicWebURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_WEB_URL")), "/"),
+		PublicAppURL:            strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_APP_URL")), "/"),
 		DatabaseURL:             os.Getenv("DATABASE_URL"),
 		RedisAddr:               os.Getenv("REDIS_ADDR"),
 		RedisPassword:           os.Getenv("REDIS_PASSWORD"),
@@ -326,7 +341,35 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, err
 	}
 
+	// Issue #120: the canonical share origin defaults to the
+	// API host. PUBLIC_WEB_URL exists so a deployment can move
+	// share links to a different public origin without changing
+	// API_BASE_URL (which is baked into media-token playlists).
+	if c.PublicWebURL == "" {
+		c.PublicWebURL = c.APIBaseURL
+	}
+	if err := validatePublicHTTPURL("PUBLIC_WEB_URL", c.PublicWebURL); err != nil {
+		return nil, err
+	}
+	if err := validatePublicHTTPURL("PUBLIC_APP_URL", c.PublicAppURL); err != nil {
+		return nil, err
+	}
+
 	return c, nil
+}
+
+func validatePublicHTTPURL(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("%s must be an absolute http(s) URL", name)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%s must use http or https", name)
+	}
+	return nil
 }
 
 // LoadWorker reads the environment variables required by
