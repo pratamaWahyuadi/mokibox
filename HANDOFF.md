@@ -1050,3 +1050,11 @@ unit test handler search/feed dengan viewer nil; integration
 smoke: GET /api/search + /api/feed/home tanpa Authorization → 200
 dengan liked_by_me=false; header invalid tetap 401 (fail-closed);
 akun privat tidak muncul untuk anonim.
+
+## Video download (#121, deploy note)
+
+- Deploy order: apply `migrations/020_video_downloads.sql` (as postgres role) before rolling api-gateway/transcoder-worker.
+- Env: `DOWNLOAD_URL_TTL` (default `5m`), `DOWNLOAD_RATE_LIMIT_PER_HOUR` (default `20`).
+- Backfill video READY lama yang belum punya artefak: `go run ./scripts/backfill_downloads --dry-run` lalu tanpa `--dry-run` (idempoten).
+- Endpoint: `GET /api/videos/:id/download` (auth, presigned R2 GET + `Content-Disposition` attachment, rate limit per-user), `PATCH /api/videos/:id/download-permission` (owner). `can_download` muncul di VideoObject/UserVideoItem; `allow_download` hanya untuk owner.
+- Semantik: 200/401/404/403 DOWNLOAD_DISABLED/409 DOWNLOAD_NOT_READY; tidak ada `downloads_count`; tidak pernah bocor `r2_key`/source.

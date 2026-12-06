@@ -31,15 +31,16 @@ import (
 
 // stubVideoStore scripts videoStore reads.
 type stubVideoStore struct {
-	getVideoByID     func(ctx context.Context, id uuid.UUID) (db.Video, error)
-	getUserByID      func(ctx context.Context, id uuid.UUID) (db.User, error)
-	isFollowing      func(ctx context.Context, arg db.IsFollowingParams) (bool, error)
-	getPendingVideo  func(ctx context.Context, userID uuid.UUID) (db.Video, error)
-	insertVideo      func(ctx context.Context, arg db.InsertVideoParams) (db.Video, error)
-	updateR2Key      func(ctx context.Context, arg db.UpdatePendingVideoR2KeyParams) (db.Video, error)
-	updateMetadata   func(ctx context.Context, arg db.UpdatePendingVideoMetadataParams) (db.Video, error)
-	getVideoDetail   func(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error)
-	markVideoDeleted func(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
+	getVideoByID             func(ctx context.Context, id uuid.UUID) (db.Video, error)
+	getUserByID              func(ctx context.Context, id uuid.UUID) (db.User, error)
+	isFollowing              func(ctx context.Context, arg db.IsFollowingParams) (bool, error)
+	getPendingVideo          func(ctx context.Context, userID uuid.UUID) (db.Video, error)
+	insertVideo              func(ctx context.Context, arg db.InsertVideoParams) (db.Video, error)
+	updateR2Key              func(ctx context.Context, arg db.UpdatePendingVideoR2KeyParams) (db.Video, error)
+	updateMetadata           func(ctx context.Context, arg db.UpdatePendingVideoMetadataParams) (db.Video, error)
+	getVideoDetail           func(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error)
+	markVideoDeleted         func(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
+	updateDownloadPermission func(ctx context.Context, arg db.UpdateVideoDownloadPermissionParams) (db.Video, error)
 }
 
 func (s *stubVideoStore) GetVideoByID(ctx context.Context, id uuid.UUID) (db.Video, error) {
@@ -95,6 +96,12 @@ func (s *stubVideoStore) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoD
 		return db.Video{}, errors.New("stubVideoStore: markVideoDeleted not scripted")
 	}
 	return s.markVideoDeleted(ctx, arg)
+}
+func (s *stubVideoStore) UpdateVideoDownloadPermission(ctx context.Context, arg db.UpdateVideoDownloadPermissionParams) (db.Video, error) {
+	if s.updateDownloadPermission == nil {
+		return db.Video{}, errors.New("stubVideoStore: updateDownloadPermission not scripted")
+	}
+	return s.updateDownloadPermission(ctx, arg)
 }
 
 // stubVideoTx scripts the confirm-tx body.
@@ -160,12 +167,13 @@ func (r *stubVideoTxRunner) Run(ctx context.Context, fn func(q videoTxStore) err
 
 // stubR2 scripts the R2 surface.
 type stubR2 struct {
-	presignPut      func(ctx context.Context, key, contentType string, expiry time.Duration) (string, error)
-	presignPutSized func(ctx context.Context, key, contentType string, sizeBytes int64, expiry time.Duration) (string, error)
-	presignGet      func(ctx context.Context, key string, expiry time.Duration) (string, error)
-	headObject      func(ctx context.Context, key string) (int64, error)
-	getObject       func(ctx context.Context, key string, maxBytes int64) ([]byte, error)
-	putObject       func(ctx context.Context, key, contentType string, body []byte) error
+	presignPut           func(ctx context.Context, key, contentType string, expiry time.Duration) (string, error)
+	presignPutSized      func(ctx context.Context, key, contentType string, sizeBytes int64, expiry time.Duration) (string, error)
+	presignGet           func(ctx context.Context, key string, expiry time.Duration) (string, error)
+	presignGetAttachment func(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error)
+	headObject           func(ctx context.Context, key string) (int64, error)
+	getObject            func(ctx context.Context, key string, maxBytes int64) ([]byte, error)
+	putObject            func(ctx context.Context, key, contentType string, body []byte) error
 }
 
 func (s *stubR2) PresignPut(ctx context.Context, key, contentType string, expiry time.Duration) (string, error) {
@@ -185,6 +193,12 @@ func (s *stubR2) PresignGet(ctx context.Context, key string, expiry time.Duratio
 		return "", errors.New("stubR2: presignGet not scripted")
 	}
 	return s.presignGet(ctx, key, expiry)
+}
+func (s *stubR2) PresignGetAttachment(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error) {
+	if s.presignGetAttachment != nil {
+		return s.presignGetAttachment(ctx, key, filename, contentType, expiry)
+	}
+	return "https://r2.example.com/download/" + key, nil
 }
 func (s *stubR2) HeadObject(ctx context.Context, key string) (int64, error) {
 	if s.headObject == nil {

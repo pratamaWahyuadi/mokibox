@@ -38,7 +38,8 @@ SET
     avatar_key                = CASE WHEN sqlc.narg('avatar_url') IS NOT NULL THEN NULL ELSE users.avatar_key END,
     pending_avatar_key        = CASE WHEN sqlc.narg('avatar_url') IS NOT NULL THEN NULL ELSE users.pending_avatar_key END,
     pending_avatar_expires_at = CASE WHEN sqlc.narg('avatar_url') IS NOT NULL THEN NULL ELSE users.pending_avatar_expires_at END,
-    is_private                = COALESCE(sqlc.narg('is_private'),                users.is_private)
+    is_private                = COALESCE(sqlc.narg('is_private'),                users.is_private),
+    default_allow_download    = COALESCE(sqlc.narg('default_allow_download'),    users.default_allow_download)
 FROM (
     SELECT u.id, u.avatar_key, u.pending_avatar_key
     FROM users AS u
@@ -60,6 +61,7 @@ RETURNING users.id,
           users.avatar_key,
           users.pending_avatar_key,
           users.pending_avatar_expires_at,
+          users.default_allow_download,
           previous.avatar_key AS previous_avatar_key,
           previous.pending_avatar_key AS previous_pending_avatar_key;
 

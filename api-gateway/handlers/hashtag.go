@@ -323,6 +323,7 @@ func viewerKey(viewerID uuid.UUID, hasViewer bool) string {
 }
 
 func videoObjectFromHashtagRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.APIConfig, r db.ListVideosByHashtagRow, viewerID uuid.UUID, hasViewer bool) (VideoObject, error) {
+	isOwner := hasViewer && r.UserID == viewerID
 	out := VideoObject{
 		ID:            r.ID,
 		UserID:        r.UserID,
@@ -333,8 +334,10 @@ func videoObjectFromHashtagRow(ctx context.Context, r2 r2ObjectStore, cfg *share
 		CommentsCount: int(r.CommentsCount),
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
-		IsOwner:       hasViewer && r.UserID == viewerID,
+		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(r.Hashtags),
+		CanDownload:   canDownload(hasViewer, isOwner, r.Status, r.DownloadKey, r.AllowDownload),
+		AllowDownload: ownerAllowDownload(isOwner, r.AllowDownload),
 	}
 	if r.Title.Valid {
 		v := r.Title.String

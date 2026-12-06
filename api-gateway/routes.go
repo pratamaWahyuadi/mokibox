@@ -589,6 +589,25 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		e.POST("/api/live/mediamtx/auth", lh.MediaMTXAuth)
 	}
 
+	// Video download (issue #121). The 404/403/409 decision is made
+	// by the handler (visibility-first). Rate limit is per authenticated
+	// user and separate from feed/upload buckets.
+	downloadPerHour := d.Cfg.DownloadRateLimitPerHour
+	if downloadPerHour <= 0 {
+		downloadPerHour = middleware.DefaultDownloadRateLimitPerHour
+	}
+	downloadRateLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(downloadPerHour) / 3600.0),
+		Burst:         middleware.DownloadRateLimitBurst,
+		TTL:           2 * time.Hour,
+		SweepInterval: 10 * time.Minute,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for video downloads: %v", err))
+	}
+	api.GET("/videos/:id/download", vh.DownloadVideo, downloadRateLimit)
+	api.PATCH("/videos/:id/download-permission", vh.UpdateDownloadPermission)
+
 	// Public API-contract docs: the raw OpenAPI spec and a
 	// minimal Swagger UI index, mounted outside the auth
 	// group so the contract is readable anonymously.
