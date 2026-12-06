@@ -387,7 +387,25 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	if err != nil {
 		panic(fmt.Sprintf("api-gateway: NewFeedHandler: %v", err))
 	}
+	// FYP: separate optional-auth bucket (same env rate/burst as /home)
+	// so refreshing /for-you cannot exhaust the home feed quota.
+	forYouRateLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(feedPerMin) / 60.0),
+		Burst:         middleware.FeedRateLimitBurstAnon,
+		TTL:           10 * time.Minute,
+		SweepInterval: 5 * time.Minute,
+	}, trustedProxyCIDRs)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for for-you feed: %v", err))
+	}
+
 	e.GET("/api/feed/home", fh.HomeFeed, authenticateOptional, feedRateLimit)
+
+	fyh, err := handlers.NewForYouHandler(d.Queries, d.R2, d.Cfg)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewForYouHandler: %v", err))
+	}
+	e.GET("/api/feed/for-you", fyh.ForYouFeed, authenticateOptional, forYouRateLimit)
 
 	searchH, err := handlers.NewSearchHandler(d.Queries, d.R2, d.Cfg)
 	if err != nil {

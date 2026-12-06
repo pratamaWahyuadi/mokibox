@@ -68,6 +68,7 @@ type accountTxStore interface {
 	DeleteFollowsByFollowee(ctx context.Context, followeeID uuid.UUID) error
 	DeleteLikesByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteCommentsByUser(ctx context.Context, userID uuid.UUID) error
+	DeleteVideoViewEventsByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsForUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsByActor(ctx context.Context, actorID uuid.UUID) error
 	DeleteDMInboxByUser(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -333,6 +334,11 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		}
 		if err := qtx.DeleteCommentsByUser(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete comments: %v", err))
+		}
+		// FYP: remove watch telemetry. The user row is tombstoned (not
+		// hard-deleted), so ON DELETE CASCADE on users.id does not fire.
+		if err := qtx.DeleteVideoViewEventsByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete video view events: %v", err))
 		}
 
 		// Step 7: notifications where the user is

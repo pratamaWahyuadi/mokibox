@@ -1050,3 +1050,10 @@ unit test handler search/feed dengan viewer nil; integration
 smoke: GET /api/search + /api/feed/home tanpa Authorization → 200
 dengan liked_by_me=false; header invalid tetap 401 (fail-closed);
 akun privat tidak muncul untuk anonim.
+
+## FYP / For You feed (#63, deploy note)
+
+- Deploy order: apply `migrations/021_video_view_events.sql` (as postgres role) before rolling api-gateway.
+- Endpoint baru: `GET /api/feed/for-you` (auth opsional, cursor offset+seed). `POST /api/videos/:id/view` menerima optional `{watch_time_ms,completed}`.
+- `/api/feed/home` tetap kronologis. Tanpa Redis/ML/service baru; ranking request-time dari tabel existing + `video_view_events`.
+- Deviasi dari roadmap: tidak ada batch `POST /api/videos/views`, tidak ada `completion_count`, `views_count` tidak dipakai di popularity.

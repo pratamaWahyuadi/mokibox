@@ -681,6 +681,10 @@ func (s *stubAccountTx) DeleteCommentsByUser(ctx context.Context, userID uuid.UU
 	s.calls = append(s.calls, "DeleteCommentsByUser")
 	return nil
 }
+func (s *stubAccountTx) DeleteVideoViewEventsByUser(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteVideoViewEventsByUser")
+	return nil
+}
 func (s *stubAccountTx) DeleteNotificationsForUser(ctx context.Context, userID uuid.UUID) error {
 	s.calls = append(s.calls, "DeleteNotificationsForUser")
 	return nil
@@ -790,11 +794,11 @@ func TestDeleteMe_HappyPathCascadeAndEnqueue(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
 	}
-	// Full cascade order (LLD section 11).
+	// Full cascade order (LLD section 11, plus FYP view-event cleanup).
 	wantOrder := []string{
 		"ListVideoKeysByUser", "GetUserAvatarKeys", "ListMarketplaceImageKeysBySeller", "DecrementLikesForUser", "DecrementCommentsForUser",
 		"DeleteVideosByUser", "DeleteFollowsByFollower", "DeleteFollowsByFollowee",
-		"DeleteLikesByUser", "DeleteCommentsByUser", "DeleteNotificationsForUser",
+		"DeleteLikesByUser", "DeleteCommentsByUser", "DeleteVideoViewEventsByUser", "DeleteNotificationsForUser",
 		"DeleteNotificationsByActor", "DeleteDMInboxByUser", "DeleteDMDevicesByUser", "DeleteDMBlocksByUser",
 		"DeleteMarketplaceContactsByUser", "DeleteMarketplaceReportsByUser",
 		"DeleteMarketplaceFavoritesByUser", "DeleteMarketplaceListingsBySeller",
