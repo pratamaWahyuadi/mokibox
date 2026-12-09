@@ -54,13 +54,18 @@
     sessionStorage.clear();
     try {
       if (window.indexedDB && indexedDB.databases) {
-        var dbs = await indexedDB.databases();
-        await Promise.all(dbs.map(function (db) {
-          return new Promise(function (resolve) {
-            var req = indexedDB.deleteDatabase(db.name);
-            req.onsuccess = req.onerror = req.onblocked = function () { resolve(); };
-          });
-        }));
+        // Batas 3 dtk: tab Element lain yang masih membuka koneksi IndexedDB
+        // bisa membuat deleteDatabase menggantung; jangan blokir login.
+        var cleanup = (async function () {
+          var dbs = await indexedDB.databases();
+          await Promise.all(dbs.map(function (db) {
+            return new Promise(function (resolve) {
+              var req = indexedDB.deleteDatabase(db.name);
+              req.onsuccess = req.onerror = req.onblocked = function () { resolve(); };
+            });
+          }));
+        })();
+        await Promise.race([cleanup, new Promise(function (r) { setTimeout(r, 3000); })]);
       }
     } catch (cleanupErr) {
       console.warn("storage cleanup", cleanupErr);
