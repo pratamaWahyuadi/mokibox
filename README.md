@@ -91,10 +91,10 @@ LOCAL=0 bash scripts/local/chat-room-provision.sh
 ```
 
 Script menulis `deploy/local/demo/matrix-room.json` yang dipakai tombol
-**Masuk & Buka Chat**. Provider Tuwunel tidak lagi memaksa `prompt=login`
-(sesi Zitadel yang ada dipakai ulang) dan halaman boot mempertahankan sesi
-Element; untuk ganti akun buka `/sso-boot.html?loginToken=...&switch=1` atau
-keluar dulu dari Element. Klien web juga dapat login tanpa form lewat
+**Masuk & Buka Chat**. Provider Tuwunel mengirim `prompt=select_account`:
+Zitadel menampilkan pemilih akun (bukan `prompt=login` yang memaksa ketik ulang
+kredensial). Halaman boot mempertahankan sesi Element; untuk ganti akun, keluar
+dulu dari Element lalu pilih akun lain di pemilih Zitadel. Klien web juga dapat login tanpa form lewat
 `POST /api/chat/token` (Bearer Zitadel) -> JWT 60 dtk -> `POST
 /_matrix/client/v3/login` `{"type":"org.matrix.login.jwt"}`; butuh
 `CHAT_JWT_SECRET` (min 32 karakter, dipakai gateway dan `TUWUNEL_JWT__KEY`).

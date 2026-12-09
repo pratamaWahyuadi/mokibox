@@ -13,7 +13,7 @@
 - `[global.jwt]` di `deploy/tuwunel/tuwunel.toml`; kunci via `TUWUNEL_JWT__KEY`
   (nama env bersarang BELUM diuji di v1.8.1; cek `GET /_matrix/client/v3/login`
   memuat `org.matrix.login.jwt` setelah deploy).
-- `prompt=login` dihapus dari kedua compose; `sso-boot.html` tidak lagi menghapus
+- `prompt=login` dihapus dari kedua compose, diganti `prompt=select_account` (pemilih akun Zitadel, bisa ganti akun tanpa logout manual); `sso-boot.html` tidak lagi menghapus
   storage (kecuali `?switch=1`); `force_verification` -> false.
 - Deploy wajib menambah `CHAT_JWT_SECRET` ke `.env` (compose gagal start tanpanya).
 
