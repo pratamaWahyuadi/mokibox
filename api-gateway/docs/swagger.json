@@ -63,6 +63,10 @@
     {
       "name": "Hashtags",
       "description": "Hashtag read surface (auth OPTIONAL). Every route returns 404 NOT_FOUND while HASHTAGS_ENABLED=false."
+    },
+    {
+      "name": "Chat",
+      "description": "Matrix chat (Tuwunel) login without a second sign-in form. Only registered when CHAT_JWT_SECRET is set."
     }
   ],
   "security": [
@@ -3714,6 +3718,37 @@
           }
         }
       }
+    },
+    "/api/chat/token": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "operationId": "chatIssueToken",
+        "summary": "Exchange the caller's Zitadel session for a short-lived Matrix login JWT.",
+        "description": "Requires a valid Zitadel access token (Bearer). Returns an HS256 JWT (default TTL 60s, max 5m; iss=mokibox-api, aud=mokibox-chat) whose `sub` is the caller's Zitadel subject. Send it to the homeserver: POST https://chat.mokibox.my.id/_matrix/client/v3/login with {\"type\":\"org.matrix.login.jwt\",\"token\":\"<token>\"} (include the stored `device_id` on later logins to avoid a new device and re-verification). The Matrix user is @<lower-cased sub>:chat.mokibox.my.id; the account is auto-created on first login. This differs from accounts made through Element SSO, whose localpart is the Zitadel username. Not registered (404) when CHAT_JWT_SECRET is unset. Rate limited to 10/min per user. Response is sent with Cache-Control: no-store.",
+        "responses": {
+          "200": {
+            "description": "JWT issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6145,6 +6180,36 @@
         "required": [
           "data"
         ]
+      },
+      "ChatTokenResponse": {
+        "type": "object",
+        "description": "Envelope {\"data\": ...} carrying the Matrix login JWT.",
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "token",
+              "expires_at",
+              "matrix_localpart"
+            ],
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "HS256 JWT to send as `token` in the org.matrix.login.jwt login request."
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Token expiry (RFC 3339, UTC)."
+              },
+              "matrix_localpart": {
+                "type": "string",
+                "description": "Localpart of the Matrix user this token logs in as (lower-cased Zitadel sub).",
+                "example": "123456789012345678"
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
