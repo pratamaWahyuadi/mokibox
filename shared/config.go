@@ -50,6 +50,14 @@ type APIConfig struct {
 	// OIDC discovery document.
 	ZitadelTargetSigningKey string
 
+	// Chat login (issue #131): the gateway re-signs the verified Zitadel
+	// identity as a short-lived HS256 JWT for Tuwunel [global.jwt].
+	// Disabled when ChatJWTSecret is empty.
+	ChatJWTSecret   string
+	ChatJWTIssuer   string
+	ChatJWTAudience string
+	ChatJWTTTL      time.Duration
+
 	// Cloudflare R2
 	R2AccountID       string
 	R2AccessKeyID     string
@@ -169,6 +177,20 @@ func LoadAPI() (*APIConfig, error) {
 		return nil, err
 	}
 	c.MediaTokenTTL = ttl
+
+	c.ChatJWTSecret = os.Getenv("CHAT_JWT_SECRET")
+	c.ChatJWTIssuer = envOr("CHAT_JWT_ISSUER", "mokibox-api")
+	c.ChatJWTAudience = envOr("CHAT_JWT_AUDIENCE", "mokibox-chat")
+	c.ChatJWTTTL, err = envDuration("CHAT_JWT_TTL", 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if c.ChatJWTTTL <= 0 || c.ChatJWTTTL > 5*time.Minute {
+		return nil, fmt.Errorf("CHAT_JWT_TTL must be in (0, 5m], got %s", c.ChatJWTTTL)
+	}
+	if c.ChatJWTSecret != "" && len(c.ChatJWTSecret) < 32 {
+		return nil, fmt.Errorf("CHAT_JWT_SECRET must be at least 32 characters")
+	}
 
 	expiry, err := envDuration("PRESIGN_UPLOAD_EXPIRY", 15*time.Minute)
 	if err != nil {
@@ -459,4 +481,12 @@ func envIntLenient(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+// envOr returns the env var value, or def when unset/blank.
+func envOr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
 }

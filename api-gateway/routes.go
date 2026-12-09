@@ -57,6 +57,7 @@
 //   - PUT  /api/notifications/read-all       (auth)
 //   - DELETE /api/users/me                   (auth)
 //   - /api/marketplace/*                      (auth; MARKETPLACE_ENABLED)
+//   - POST /api/chat/token                   (auth; CHAT_JWT_SECRET set)
 //   - POST /api/dm/device                    (auth + feature flag)
 //   - POST /api/dm/device/one-time-keys      (auth + feature flag)
 //   - GET  /api/dm/users/:id/key-bundle      (auth + feature flag)
@@ -307,6 +308,22 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		dmDelivery.POST("/messages", dmHandler.SendMessage)
 		dmDelivery.GET("/inbox", dmHandler.PollInbox)
 		dmDelivery.POST("/inbox/:message_id/ack", dmHandler.AcknowledgeMessage)
+	}
+
+	// Issue #131: Zitadel session -> Tuwunel login JWT. Off unless
+	// CHAT_JWT_SECRET is set. Tight per-user limit: one exchange per login.
+	if d.Cfg != nil && d.Cfg.ChatJWTSecret != "" {
+		chatLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(1.0 / 6.0), // 10 per minute
+			Burst:         5,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for chat token: %v", err))
+		}
+		chatH := handlers.NewChatHandler(d.Cfg.ChatJWTSecret, d.Cfg.ChatJWTIssuer, d.Cfg.ChatJWTAudience, d.Cfg.ChatJWTTTL)
+		api.POST("/chat/token", chatH.IssueToken, chatLimit)
 	}
 
 	uh, err := handlers.NewUserHandler(d.Queries, d.R2, d.Queue, d.Cfg)

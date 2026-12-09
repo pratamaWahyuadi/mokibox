@@ -98,6 +98,7 @@ services:
       TUWUNEL_CONFIG: /etc/tuwunel/tuwunel.toml
       TUWUNEL_SERVER_NAME: ${TUWUNEL_SERVER_NAME:-chat.mokibox.my.id}
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
+      TUWUNEL_JWT__KEY: ${CHAT_JWT_SECRET:?CHAT_JWT_SECRET wajib (min 32 karakter)}
       TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
       # Tuwunel parses bare numeric env values as integers; the all-digit
       # Zitadel client IDs must be forced to strings with embedded quotes
@@ -106,10 +107,6 @@ services:
       TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
       TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
       TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL:-https://chat.mokibox.my.id}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
-      # Always show the Zitadel login form for chat SSO. Without this, an
-      # existing Zitadel browser session silently signs in the previous
-      # account, which breaks the two-account demo after a wrong login.
-      TUWUNEL_IDENTITY_PROVIDER__0__EXTRA_AUTHORIZATION_PARAMETERS: '{ prompt = "login" }'
     volumes:
       - ./deploy/tuwunel/tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
       - tuwuneldata:/var/lib/tuwunel
@@ -240,6 +237,7 @@ services:
       R2_ENDPOINT:         ${R2_ENDPOINT}
       API_BASE_URL:        ${API_BASE_URL}
       MEDIA_TOKEN_SECRET:  ${MEDIA_TOKEN_SECRET}
+      CHAT_JWT_SECRET:     ${CHAT_JWT_SECRET}
       MEDIA_TOKEN_TTL:     ${MEDIA_TOKEN_TTL}
       PRESIGN_UPLOAD_EXPIRY: ${PRESIGN_UPLOAD_EXPIRY}
       # Go DM relay stays enabled for Marketplace contact-seller parity;

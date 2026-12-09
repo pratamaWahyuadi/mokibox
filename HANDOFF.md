@@ -1,5 +1,21 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-09 — Issue #131: chat Matrix tanpa login ulang
+
+- Keputusan `sub` ↔ localpart: JWT `sub` = Zitadel `sub` (`users.zitadel_id`), jadi
+  Matrix ID = `@<zitadel_id huruf kecil>:chat.mokibox.my.id`. Akun SSO lama
+  (localpart = username Zitadel) tidak dipakai ulang; di staging belum ada akun SSO.
+  Catatan: login lewat Element SSO tetap membuat akun berlocalpart username, jadi
+  satu orang bisa punya dua akun Matrix bila memakai kedua jalur.
+- `POST /api/chat/token` (auth, 10/menit/user) menerbitkan JWT HS256 60 dtk
+  (`iss=mokibox-api`, `aud=mokibox-chat`). Aktif hanya bila `CHAT_JWT_SECRET` terisi.
+- `[global.jwt]` di `deploy/tuwunel/tuwunel.toml`; kunci via `TUWUNEL_JWT__KEY`
+  (nama env bersarang BELUM diuji di v1.8.1; cek `GET /_matrix/client/v3/login`
+  memuat `org.matrix.login.jwt` setelah deploy).
+- `prompt=login` dihapus dari kedua compose; `sso-boot.html` tidak lagi menghapus
+  storage (kecuali `?switch=1`); `force_verification` -> false.
+- Deploy wajib menambah `CHAT_JWT_SECRET` ke `.env` (compose gagal start tanpanya).
+
 ## Update 2026-12-03 — Status deploy aktual Chat/Live/Marketplace (diverifikasi read-only)
 
 zyone men-deploy tumpukan #97–#104 ke VPS pada 2026-12-02 (HEAD VPS `5c602fa` = `main`).

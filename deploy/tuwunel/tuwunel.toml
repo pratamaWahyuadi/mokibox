@@ -34,3 +34,18 @@ allow_registration = false
 # Must be the public HTTPS base URL of this homeserver.
 [global.well_known]
 client = "https://chat.mokibox.my.id"
+
+# Login tanpa form (issue #131): api-gateway menukar sesi Zitadel menjadi JWT
+# HS256 pendek (POST /api/chat/token); klien mengirimnya ke
+# POST /_matrix/client/v3/login {"type":"org.matrix.login.jwt"}.
+# `key` TIDAK ditulis di sini: diisi lewat env TUWUNEL_JWT__KEY
+# (= CHAT_JWT_SECRET, sama dengan yang dipakai api-gateway).
+# Localpart Matrix = `sub` Zitadel huruf kecil -> @<zitadel_id>:server_name.
+[global.jwt]
+enable = true
+format = "HMAC"
+algorithm = "HS256"
+issuer = ["mokibox-api"]
+audience = ["mokibox-chat"]
+require_exp = true
+register_user = true
