@@ -113,6 +113,9 @@ services:
       # satu orang tidak punya dua akun Matrix. `trusted` aman: Zitadel self-hosted.
       TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["sub"]'
       TUWUNEL_IDENTITY_PROVIDER__0__TRUSTED: 'true'
+      # Default 300 dtk: ganti akun di Zitadel sering lebih lama -> "Authorization
+      # grant session has expired". 15 menit.
+      TUWUNEL_IDENTITY_PROVIDER__0__GRANT_SESSION_DURATION: '900'
       # Tuwunel requires this exact callback path (v1.8.1 docs).
       TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
       TUWUNEL_SERVER_NAME: '"${TUWUNEL_SERVER_NAME}"'
