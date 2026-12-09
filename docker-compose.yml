@@ -100,6 +100,10 @@ services:
       TUWUNEL_DATABASE_PATH: /var/lib/tuwunel
       TUWUNEL_JWT__KEY: ${CHAT_JWT_SECRET:?CHAT_JWT_SECRET wajib (min 32 karakter)}
       TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
+      # Localpart SSO = `sub` Zitadel (sama dengan JWT /api/chat/token, #131) supaya
+      # satu orang tidak punya dua akun Matrix. `trusted` aman: Zitadel self-hosted.
+      TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["sub"]'
+      TUWUNEL_IDENTITY_PROVIDER__0__TRUSTED: 'true'
       # Tuwunel parses bare numeric env values as integers; the all-digit
       # Zitadel client IDs must be forced to strings with embedded quotes
       # (same as docker-compose.local.yml).

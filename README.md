@@ -98,7 +98,7 @@ keluar dulu dari Element. Klien web juga dapat login tanpa form lewat
 `POST /api/chat/token` (Bearer Zitadel) -> JWT 60 dtk -> `POST
 /_matrix/client/v3/login` `{"type":"org.matrix.login.jwt"}`; butuh
 `CHAT_JWT_SECRET` (min 32 karakter, dipakai gateway dan `TUWUNEL_JWT__KEY`).
-Localpart Matrix = `sub` Zitadel huruf kecil. Relay Go di bawah tetap
+Localpart Matrix = `sub` Zitadel huruf kecil, baik lewat SSO Element maupun JWT. Relay Go di bawah tetap
 aktif khusus untuk DM dari alur Marketplace contact seller, bukan sebagai
 pengganti UI Matrix.
 
