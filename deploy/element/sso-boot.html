@@ -33,18 +33,23 @@
   }
 
   try {
-    // Start from a clean session so switching Zitadel accounts does not
-    // leave the previous Element session/crypto state behind. Element's
-    // loginToken exchange still needs the homeserver URL in localStorage;
-    // keep that non-session setting and restore it from config.json when
-    // this is the first login in a fresh browser.
-    // Element 1.12.36 exchanges loginToken using mx_sso_hs_url (set by its
-    // own SSO start), not mx_hs_url. Keep both non-session keys.
+    // Issue #131: jangan hapus storage tiap login. Sesi Element yang sudah
+    // ada (mx_user_id + kunci E2EE di IndexedDB) dipakai ulang supaya
+    // perangkat tidak dianggap baru dan verifikasi tidak diminta lagi.
+    // Storage hanya dibersihkan bila diminta ganti akun: /sso-boot.html?switch=1
+    // (mis. dari tombol "Ganti akun"). loginToken Matrix bersifat sekali pakai
+    // dan tidak memuat identitas, jadi akun berbeda tidak bisa dideteksi di sini.
+    var switching = params.get("switch") === "1";
+    if (!switching && localStorage.getItem("mx_user_id") && localStorage.getItem("mx_access_token")) {
+      window.location.replace("/" + (window.location.hash || ""));
+      return;
+    }
     var saved = {};
     ["mx_hs_url", "mx_is_url", "mx_sso_hs_url", "mx_sso_is_url"].forEach(function (k) {
       var v = localStorage.getItem(k);
       if (v !== null) saved[k] = v;
     });
+    if (switching) {
     localStorage.clear();
     sessionStorage.clear();
     try {
@@ -59,6 +64,7 @@
       }
     } catch (cleanupErr) {
       console.warn("storage cleanup", cleanupErr);
+    }
     }
     if (saved.mx_hs_url && !saved.mx_sso_hs_url) saved.mx_sso_hs_url = saved.mx_hs_url;
     if (!saved.mx_hs_url || !saved.mx_sso_hs_url) {
