@@ -3,10 +3,11 @@
 ## Update 2026-12-09 — Issue #131: chat Matrix tanpa login ulang
 
 - Keputusan `sub` ↔ localpart: JWT `sub` = Zitadel `sub` (`users.zitadel_id`), jadi
-  Matrix ID = `@<zitadel_id huruf kecil>:chat.mokibox.my.id`. Akun SSO lama
-  (localpart = username Zitadel) tidak dipakai ulang; di staging belum ada akun SSO.
-  Catatan: login lewat Element SSO tetap membuat akun berlocalpart username, jadi
-  satu orang bisa punya dua akun Matrix bila memakai kedua jalur.
+  Matrix ID = `@<zitadel_id huruf kecil>:chat.mokibox.my.id`. Provider SSO Tuwunel
+  juga diset `userid_claims = ["sub"]` + `trusted = true` (compose), jadi Element SSO
+  dan jalur JWT memakai localpart yang sama (satu orang = satu akun). Akun SSO lama
+  berlocalpart username Zitadel (mis. `@pratama20747`) TIDAK terhubung; login berikutnya
+  membuat akun `@<sub>` baru (staging, dampak kecil).
 - `POST /api/chat/token` (auth, 10/menit/user) menerbitkan JWT HS256 60 dtk
   (`iss=mokibox-api`, `aud=mokibox-chat`). Aktif hanya bila `CHAT_JWT_SECRET` terisi.
 - `[global.jwt]` di `deploy/tuwunel/tuwunel.toml`; kunci via `TUWUNEL_JWT__KEY`

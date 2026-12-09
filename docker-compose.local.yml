@@ -109,6 +109,10 @@ services:
       TUWUNEL_IDENTITY_PROVIDER__0__CLIENT_SECRET: '"${ZITADEL_CHAT_CLIENT_SECRET}"'
       TUWUNEL_IDENTITY_PROVIDER__0__ISSUER_URL: '"${ZITADEL_ISSUER_URL}"'
       TUWUNEL_IDENTITY_PROVIDER__0__BRAND: zitadel
+      # Localpart SSO = `sub` Zitadel (sama dengan JWT /api/chat/token, #131) supaya
+      # satu orang tidak punya dua akun Matrix. `trusted` aman: Zitadel self-hosted.
+      TUWUNEL_IDENTITY_PROVIDER__0__USERID_CLAIMS: '["sub"]'
+      TUWUNEL_IDENTITY_PROVIDER__0__TRUSTED: 'true'
       # Tuwunel requires this exact callback path (v1.8.1 docs).
       TUWUNEL_IDENTITY_PROVIDER__0__CALLBACK_URL: '"${TUWUNEL_PUBLIC_URL}/_matrix/client/unstable/login/sso/callback/${ZITADEL_CHAT_CLIENT_ID}"'
       TUWUNEL_SERVER_NAME: '"${TUWUNEL_SERVER_NAME}"'
