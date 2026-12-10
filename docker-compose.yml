@@ -271,6 +271,10 @@ services:
       # 192.168.144.1), kalau tidak semua anonim satu bucket.
       SEARCH_RATE_LIMIT_PER_MIN: ${SEARCH_RATE_LIMIT_PER_MIN:-}
       FEED_RATE_LIMIT_PER_MIN:   ${FEED_RATE_LIMIT_PER_MIN:-}
+      # Issue #121: the api-gateway environment list is explicit, so these
+      # must be forwarded here for .env values to reach the container.
+      DOWNLOAD_URL_TTL:               ${DOWNLOAD_URL_TTL:-}
+      DOWNLOAD_RATE_LIMIT_PER_HOUR:   ${DOWNLOAD_RATE_LIMIT_PER_HOUR:-}
       TRUSTED_PROXY_CIDRS:       ${TRUSTED_PROXY_CIDRS:-}
     depends_on:
       postgres:

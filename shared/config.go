@@ -115,6 +115,10 @@ type APIConfig struct {
 	// docker dev range). Production value:
 	// 127.0.0.1/32,::1/128,192.168.144.1/32
 	TrustedProxyCIDRs string
+
+	// Issue #121: download artefact (dedicated MP4).
+	DownloadURLTTL           time.Duration
+	DownloadRateLimitPerHour int
 }
 
 // WorkerConfig is the configuration consumed by transcoder-worker.
@@ -307,6 +311,12 @@ func LoadAPI() (*APIConfig, error) {
 	c.FeedRateLimitPerMin = envIntLenient("FEED_RATE_LIMIT_PER_MIN", 120)
 	c.TrustedProxyCIDRs = strings.TrimSpace(os.Getenv("TRUSTED_PROXY_CIDRS"))
 
+	c.DownloadURLTTL = envDurationLenient("DOWNLOAD_URL_TTL", 5*time.Minute)
+	if c.DownloadURLTTL <= 0 {
+		c.DownloadURLTTL = 5 * time.Minute
+	}
+	c.DownloadRateLimitPerHour = envIntLenient("DOWNLOAD_RATE_LIMIT_PER_HOUR", 20)
+
 	if err := requireFields(
 		"API_BASE_URL", c.APIBaseURL,
 		"DATABASE_URL", c.DatabaseURL,
@@ -463,6 +473,21 @@ func ParseIntFromEnv(name string, def int) (int, error) {
 		return 0, fmt.Errorf("invalid int for %s=%q: %w", name, v, err)
 	}
 	return n, nil
+}
+
+// envDurationLenient parses a duration env var, falling back to def
+// when unset OR invalid. A non-positive value is treated as invalid.
+func envDurationLenient(name string, def time.Duration) time.Duration {
+	v := os.Getenv(name)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		fmt.Fprintf(os.Stderr, "warning: invalid duration for %s=%q, using default %s\n", name, v, def)
+		return def
+	}
+	return d
 }
 
 // envIntLenient parses an int env var, falling back to def

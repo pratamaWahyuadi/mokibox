@@ -15,6 +15,7 @@ sql:
       - "../migrations/017_live_streams.sql"
       - "../migrations/018_marketplace_extensions.sql"
       - "../migrations/019_hashtags.sql"
+      - "../migrations/020_video_downloads.sql"
     # Queries live in per-table files under sqlc/queries/.
     # sqlc picks up every *.sql file in the directory in
     # alphabetical order; split was introduced in phase-1.5

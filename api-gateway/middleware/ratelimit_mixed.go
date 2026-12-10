@@ -65,6 +65,15 @@ const (
 	DefaultFeedRateLimitPerMin   = 120
 )
 
+// Download rate limit defaults (issue #121). Downloads are
+// authenticated, so the bucket is per-user and independent
+// from the generic auth limiter. 20/hour with a small burst
+// keeps a single client from scripting the whole timeline.
+const (
+	DefaultDownloadRateLimitPerHour = 20
+	DownloadRateLimitBurst          = 5
+)
+
 // parseTrustedProxyCIDRs parses a comma-separated CIDR
 // list. Invalid entries are skipped (with a log line) so a
 // typo cannot crash the gateway at startup; an empty list

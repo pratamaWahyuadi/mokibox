@@ -28,6 +28,7 @@ func TestBuildVariantArgs(t *testing.T) {
 		"-c:v", "libx264",
 		"-preset", "veryfast",
 		"-crf", "23",
+		"-pix_fmt", "yuv420p",
 		"-c:a", "aac",
 		"-b:a", "128k",
 		"-hls_time", "6",
@@ -116,6 +117,24 @@ func TestScaleFilterDerivation(t *testing.T) {
 					t.Errorf("variant %s: -vf = %q, want %q", v.Dir, got, want)
 				}
 			}
+		}
+	}
+}
+
+// TestBuildVariantArgs_ForcesYUV420P pins issue #139: every
+// HLS variant (and therefore the -c copy download MP4) must be
+// yuv420p regardless of the source pixel format.
+func TestBuildVariantArgs_ForcesYUV420P(t *testing.T) {
+	for _, v := range transcodeVariants {
+		args := buildVariantArgs("/src", "/out/index.m3u8", "/out/seg_%04d.ts", v)
+		found := false
+		for i, a := range args {
+			if a == "-pix_fmt" && i+1 < len(args) && args[i+1] == "yuv420p" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("variant %s is missing -pix_fmt yuv420p: %v", v.Dir, args)
 		}
 	}
 }

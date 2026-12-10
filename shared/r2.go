@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -219,6 +220,85 @@ func (c *R2Client) PresignGet(ctx context.Context, key string, expiry time.Durat
 		return "", fmt.Errorf("PresignGet: presign: %w", err)
 	}
 	return req.URL, nil
+}
+
+// PresignGetAttachment is PresignGet with response overrides
+// baked into the signature so the browser downloads the
+// object instead of trying to play it inline. filename MUST
+// already be sanitized by the caller (ASCII letters, digits,
+// dot, dash, underscore only): the value is embedded in a
+// Content-Disposition header that R2 returns verbatim.
+func (c *R2Client) PresignGetAttachment(ctx context.Context, key, filename, contentType string, expiry time.Duration) (string, error) {
+	if key == "" {
+		return "", fmt.Errorf("PresignGetAttachment: key is empty")
+	}
+	if filename == "" {
+		return "", fmt.Errorf("PresignGetAttachment: filename is empty")
+	}
+	if contentType == "" {
+		return "", fmt.Errorf("PresignGetAttachment: contentType is empty")
+	}
+	if expiry <= 0 {
+		return "", fmt.Errorf("PresignGetAttachment: expiry must be > 0")
+	}
+	req, err := c.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(c.bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(attachmentDisposition(filename)),
+		ResponseContentType:        aws.String(contentType),
+	}, s3.WithPresignExpires(expiry))
+	if err != nil {
+		return "", fmt.Errorf("PresignGetAttachment: presign: %w", err)
+	}
+	return req.URL, nil
+}
+
+// asciiFilenameRe matches every run of characters that is not
+// safe inside the quoted ASCII `filename=` parameter.
+var asciiFilenameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+var dashRunRe = regexp.MustCompile(`-{2,}`)
+
+// attachmentDisposition builds the Content-Disposition value for a
+// download (RFC 6266 / RFC 5987). filename may contain Unicode
+// letters (the caller sanitizes it); the result always carries a
+// safe ASCII `filename=` fallback for old clients, plus a
+// `filename*=UTF-8”...` parameter only when the name is not pure
+// ASCII, so modern browsers save the real title.
+func attachmentDisposition(filename string) string {
+	ascii := asciiFilenameRe.ReplaceAllString(filename, "-")
+	ascii = strings.Trim(dashRunRe.ReplaceAllString(ascii, "-"), "-_.")
+	if ascii == "" || !isASCIILetter(ascii[0]) {
+		ascii = "video-" + ascii
+	}
+	if ascii == filename {
+		return fmt.Sprintf("attachment; filename=%q", ascii)
+	}
+	return fmt.Sprintf("attachment; filename=%q; filename*=UTF-8''%s", ascii, rfc5987Escape(filename))
+}
+
+func isASCIILetter(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func isASCIIAlnum(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// rfc5987Escape percent-encodes every byte that is not an
+// RFC 5987 attr-char.
+func rfc5987Escape(s string) string {
+	const attrChars = "!#$&+-.^_`|~"
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if isASCIIAlnum(c) || strings.IndexByte(attrChars, c) >= 0 {
+			b.WriteByte(c)
+			continue
+		}
+		fmt.Fprintf(&b, "%%%02X", c)
+	}
+	return b.String()
 }
 
 // HeadObject returns the size in bytes of the object at

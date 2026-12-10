@@ -106,6 +106,64 @@ func TestR2KeyGuards(t *testing.T) {
 			t.Error("expected error for zero expiry")
 		}
 	})
+	t.Run("PresignGetAttachment guards", func(t *testing.T) {
+		if _, err := c.PresignGetAttachment(t.Context(), "", "f.mp4", "video/mp4", time.Minute); err == nil {
+			t.Error("expected error for empty key")
+		}
+		if _, err := c.PresignGetAttachment(t.Context(), "downloads/v/video.mp4", "", "video/mp4", time.Minute); err == nil {
+			t.Error("expected error for empty filename")
+		}
+		if _, err := c.PresignGetAttachment(t.Context(), "downloads/v/video.mp4", "f.mp4", "", time.Minute); err == nil {
+			t.Error("expected error for empty content type")
+		}
+		if _, err := c.PresignGetAttachment(t.Context(), "downloads/v/video.mp4", "f.mp4", "video/mp4", 0); err == nil {
+			t.Error("expected error for zero expiry")
+		}
+	})
+}
+
+func TestPresignGetAttachmentSignsResponseOverrides(t *testing.T) {
+	c, err := NewR2Client(t.Context(), R2Config{
+		AccountID: "acct", AccessKeyID: "key", SecretAccessKey: "secret",
+		Bucket: "bucket", Endpoint: "http://localhost:9000",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.PresignGetAttachment(t.Context(),
+		"downloads/v/video.mp4", "Judul-aman-12345678.mp4", "video/mp4", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if got := q.Get("response-content-disposition"); got != `attachment; filename="Judul-aman-12345678.mp4"` {
+		t.Errorf("response-content-disposition = %q", got)
+	}
+	if got := q.Get("response-content-type"); got != "video/mp4" {
+		t.Errorf("response-content-type = %q", got)
+	}
+	if q.Get("X-Amz-Signature") == "" {
+		t.Error("presigned URL is missing X-Amz-Signature")
+	}
+}
+
+func TestAttachmentDisposition(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"ascii unchanged", "Judul-aman-12345678.mp4", `attachment; filename="Judul-aman-12345678.mp4"`},
+		{"accents", "Résumé-12345678.mp4", `attachment; filename="R-sum-12345678.mp4"; filename*=UTF-8''R%C3%A9sum%C3%A9-12345678.mp4`},
+		{"cjk gets safe ascii fallback", "猫の動画-12345678.mp4", `attachment; filename="video-12345678.mp4"; filename*=UTF-8''%E7%8C%AB%E3%81%AE%E5%8B%95%E7%94%BB-12345678.mp4`},
+		{"quotes never reach header", `a"b`, `attachment; filename="a-b"; filename*=UTF-8''a%22b`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := attachmentDisposition(tc.in); got != tc.want {
+				t.Errorf("attachmentDisposition(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestPresignPutSizedSignsContentLength(t *testing.T) {

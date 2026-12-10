@@ -6,8 +6,13 @@
 
 -- name: InsertVideo :one
 -- Creates a new PENDING_UPLOAD row. r2_key MUST be unique.
-INSERT INTO videos (user_id, r2_key, title, description)
-VALUES ($1, $2, $3, $4)
+-- allow_download is inherited from the owner's account
+-- default (issue #121) so a user who disabled downloads is
+-- not silently opted back in for every new upload.
+INSERT INTO videos (user_id, r2_key, title, description, allow_download)
+SELECT $1, $2, $3, $4, u.default_allow_download
+FROM users u
+WHERE u.id = $1
 RETURNING *;
 
 -- name: GetPendingVideoByUser :one
@@ -111,6 +116,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh
@@ -142,6 +148,7 @@ SELECT
     v.hls_prefix, v.thumbnail_key, v.duration_seconds,
     v.status, v.retry_count, v.likes_count, v.views_count,
     v.comments_count, v.created_at, v.deleted_at,
+    v.allow_download, v.download_key,
     u.id            AS user_id_2,
     u.username      AS user_username,
     u.display_name  AS user_display_name,
@@ -198,6 +205,48 @@ SET status = 'READY',
     thumbnail_key = $3,
     duration_seconds = $4
 WHERE id = $1 AND status = 'PROCESSING'
+RETURNING *;
+
+-- name: SetVideoDownloadKey :one
+-- Worker writes the download artifact key BEFORE
+-- MarkVideoReady. The PROCESSING guard makes a concurrent
+-- delete/retry a no-op instead of pointing a tombstoned row
+-- at a fresh artifact.
+UPDATE videos
+SET download_key = $2
+WHERE id = $1 AND status = 'PROCESSING'
+RETURNING *;
+
+-- name: SetVideoDownloadKeyIfReady :execrows
+-- Backfill path: only fills a READY row that has no key yet,
+-- so two concurrent backfill runs cannot clobber a key that
+-- already points at an uploaded artifact.
+UPDATE videos
+SET download_key = $2
+WHERE id = $1
+  AND status = 'READY'
+  AND (download_key IS NULL OR download_key = '');
+
+-- name: ListReadyVideosMissingDownloadKey :many
+-- Backfill cursor: READY rows with an HLS prefix but no
+-- download artifact yet. Ordered by id for deterministic
+-- keyset pagination.
+SELECT id, user_id, hls_prefix
+FROM videos
+WHERE status = 'READY'
+  AND hls_prefix IS NOT NULL
+  AND hls_prefix <> ''
+  AND (download_key IS NULL OR download_key = '')
+  AND id > $1
+ORDER BY id ASC
+LIMIT $2;
+
+-- name: UpdateVideoDownloadPermission :one
+-- Owner-only per-video switch. DELETED rows are excluded so
+-- the endpoint cannot resurrect state for a tombstone.
+UPDATE videos
+SET allow_download = $2
+WHERE id = $1 AND user_id = $3 AND status <> 'DELETED'
 RETURNING *;
 
 -- name: IncrementVideoRetry :one
@@ -272,7 +321,7 @@ WHERE id IN (
 -- when the user is tombstoned. hls_prefix is a folder, so
 -- the worker uses it to list + delete every object under
 -- that prefix.
-SELECT id, r2_key, hls_prefix, thumbnail_key
+SELECT id, r2_key, hls_prefix, thumbnail_key, download_key
 FROM videos
 WHERE user_id = $1;
 
@@ -284,7 +333,7 @@ DELETE FROM videos WHERE user_id = $1;
 
 -- name: ListVideosEligibleForCleanup :many
 -- NFR-13: 24-hour grace period after DELETED.
-SELECT id, user_id, r2_key, hls_prefix, thumbnail_key
+SELECT id, user_id, r2_key, hls_prefix, thumbnail_key, download_key
 FROM videos
 WHERE status = 'DELETED'
   AND deleted_at < NOW() - INTERVAL '24 hours'
