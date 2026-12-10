@@ -1050,3 +1050,12 @@ unit test handler search/feed dengan viewer nil; integration
 smoke: GET /api/search + /api/feed/home tanpa Authorization → 200
 dengan liked_by_me=false; header invalid tetap 401 (fail-closed);
 akun privat tidak muncul untuk anonim.
+
+## FYP / For You feed (#63, deploy note)
+
+- Deploy order: apply `migrations/021_video_view_events.sql` (as postgres role) before rolling api-gateway.
+- Endpoint baru: `GET /api/feed/for-you` (auth opsional, cursor offset+seed). `POST /api/videos/:id/view` menerima optional `{watch_time_ms,completed}`.
+- `/api/feed/home` tetap kronologis. Tanpa Redis/ML/service baru; ranking request-time dari tabel existing + `video_view_events`.
+- Retensi: query hanya membaca 30 hari terakhir, tetapi baris lama belum di-purge. Tindak lanjut: https://github.com/pratamaWahyuadi/mokibox/issues/137 (purge `video_view_events` > 30 hari).
+- Performa: `LEFT JOIN seen_events` membuat *generic plan* (dipakai pgx setelah 5 eksekusi per koneksi) melambat drastis — 60k video, viewer berat (800 like/3000 event): ~1,1 dtk (custom) menjadi ~23 dtk (generic). Diganti `EXISTS` per kandidat (index `idx_video_view_events_user_video`): generic stabil ~1,1 dtk di sandbox ini (reviewer mengukur 301 ms custom / 338 ms generic) tanpa cliff. Opsional untuk pool API: `plan_cache_mode=force_custom_plan` — https://github.com/pratamaWahyuadi/mokibox/issues/138.
+- Deviasi dari roadmap: tidak ada batch `POST /api/videos/views`, tidak ada `completion_count`, `views_count` tidak dipakai di popularity.

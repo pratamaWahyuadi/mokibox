@@ -94,3 +94,12 @@ jobs:
           check "live_streams" "SELECT to_regclass('live_streams') IS NOT NULL"
           check "live_streams app insert grant" "SELECT has_table_privilege('tiktok_api', 'live_streams', 'INSERT')"
           check "no worker select grant" "SELECT NOT has_table_privilege('tiktok_worker', 'live_streams', 'SELECT')"
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: FYP pagination integration test
+        env:
+          FYP_INTEGRATION_DSN: postgres://postgres:postgres@127.0.0.1:5432/mokibox_ci?sslmode=disable
+        run: go test ./shared/db/ -run TestListForYouFeedPagination -count=1 -v

@@ -946,6 +946,107 @@ Error: `400`, `401`, `500`.
 
 ---
 
+### `GET /api/feed/for-you`
+
+**Auth: OPSIONAL.** Endpoint berada di luar grup auth `/api` dan memakai
+`middleware.AuthenticateOptional` dengan semantik yang sama seperti
+`/api/feed/home`:
+
+- **Tanpa header `Authorization`** → anonim: kandidat adalah video `READY` dari
+  akun aktif non-privat. Skor memakai popularity + freshness + jitter saja.
+- **Token valid** → kandidat sama ditambah video dari akun privat yang
+  di-follow, dan skor menambah topic affinity, author affinity, serta seen
+  penalty. Video milik viewer sendiri selalu di-exclude.
+- **Header ADA tapi token tidak valid/kedaluwarsa** → `401` fail-closed.
+
+`/api/feed/home` **tetap kronologis dan tidak berubah**; personalisasi hanya
+ada di endpoint ini. Respons memakai `Vary: Authorization` dan bucket rate
+limit opsional terpisah dengan konfigurasi `FEED_RATE_LIMIT_PER_MIN` (default
+120/menit, burst anonim 40), sehingga refresh `/for-you` tidak menghabiskan
+kuota `/home`.
+
+Query Parameters:
+
+| Nama | Tipe | Keterangan |
+|---|---|---|
+| `limit` | integer | Default 10, max 20. Nilai >20 di-cap ke 20. |
+| `cursor` | string | Opsional; ambil dari `pagination.next_cursor`. Jangan dibuat manual. |
+
+Cursor menyimpan **offset, seed ranking, dan `as_of`** dalam bentuk opaque
+base64url. Seed dan `as_of` dibekukan selama satu sesi pagination supaya
+halaman 2 dan seterusnya memberi urutan yang sama dengan halaman 1. Offset
+maksimum 200; cursor rusak atau offset di luar rentang → `400`.
+
+Response `200 OK` — bentuk sama dengan `/api/feed/home`, item adalah
+`VideoObject`. Field `score` **tidak** diekspos:
+
+```json
+{
+  "data": [
+    {
+      "id": "d3f4c9e4-8b2a-4f5e-9c0d-abcdef123456",
+      "user_id": "9f7d3c86-....",
+      "title": "Hello world",
+      "status": "READY",
+      "likes_count": 2,
+      "views_count": 50,
+      "comments_count": 1,
+      "created_at": "2025-01-01T12:00:00Z",
+      "liked_by_me": false,
+      "is_owner": false,
+      "user": { "id": "9f7d3c86-....", "username": "bob" }
+    }
+  ],
+  "pagination": {
+    "next_cursor": "MTB8MDAwMDAwMDAwMDAwMDAwMHwyMDI2LTEyLTA1VDAwOjAwOjAwWg"
+  }
+}
+```
+
+`next_cursor` hanya muncul jika halaman penuh dan offset berikutnya masih
+≤200; halaman terakhir mengembalikan `null`.
+
+**Formula ranking (satu query PostgreSQL, tanpa Redis/worker/ML):**
+
+```
+score = (0.45*interest + 0.30*popularity + 0.20*freshness + 0.05*jitter)
+        * seen_penalty
+
+interest   = 0.8 * (1 - exp(-min(topic_score, 50) / 10)) + 0.2 * author_affinity
+popularity = clamp01(ln(1 + likes + 2*comments) / ln(51))
+freshness  = clamp01(exp(-umur_hari / 7))
+jitter     = deterministik 0..1 dari hashtextextended(seed_key || ':' || video_id, seed)
+seen_penalty = 0.30 jika viewer sudah menuntaskan video itu, 0.85 jika baru menonton sebagian, selain itu 1
+kandidat     = video READY berumur <= 90 hari pada saat as_of (jendela katalog dibatasi agar query tetap murah)
+```
+
+`topic_score` menjumlahkan bobot tag dari like/view viewer, dan tiap video
+sumber dinormalisasi dengan jumlah hashtag-nya sendiri. `views_count`
+sengaja **tidak** dipakai karena masih inflatable. Like dan event tonton
+berpengaruh pada request berikutnya, tanpa precompute.
+
+**Deviasi roadmap (issue #62/P0-6 dan #63/P0-7):**
+
+- #62 mengusulkan endpoint batch `POST /api/videos/views` plus
+  `completion_count`. PR ini **tidak** menambah endpoint/kolom itu; ia
+  memperluas endpoint yang sudah ada dengan telemetri opsional dan mencatat
+  event per view secara best-effort. `views_count` tetap bisa diinflasi
+  (perilaku lama dipertahankan agar tidak breaking), karena itu ranking tidak
+  memakainya.
+- #63 mengusulkan perubahan semantik `/api/feed/home` dan komponen completion
+  yang bergantung pada #62. PR ini **tidak** mengubah `/feed/home`; ia
+  menambah `/api/feed/for-you` dengan formula di atas. Karena #62 belum
+  merged, tidak ada `completion_count`; sebagai gantinya popularity
+  (likes/comments) + interest (hashtag/author) + freshness + jitter.
+- Konsekuensi: ranking tetap 100% gratis, memakai Postgres/runtime yang ada,
+  tanpa container baru, Redis, Elasticsearch, atau layanan berbayar.
+
+Error: `400` (cursor/limit tidak valid), `401`, `500`.
+
+---
+
+---
+
 ## 6. Follow
 
 ### `POST /api/users/:id/follow`
@@ -1337,7 +1438,7 @@ Headers:
 Authorization: Bearer <access_token>
 ```
 
-Tidak ada request body.
+Body (opsional): `{ "watch_time_ms": <int>=0, "completed": <bool>=false }` dipakai untuk sinyal ranking FYP; nilai invalid diabaikan (best-effort, tidak mengubah response). Setiap view tetap mencatat satu baris `video_view_events`; tanpa body pun valid.
 
 Response `200 OK`:
 

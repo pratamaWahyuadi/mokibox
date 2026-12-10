@@ -236,3 +236,12 @@ type VideoHashtag struct {
 	HashtagID uuid.UUID `json:"hashtag_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
+
+type VideoViewEvent struct {
+	ID          int64     `json:"id"`
+	UserID      uuid.UUID `json:"user_id"`
+	VideoID     uuid.UUID `json:"video_id"`
+	WatchTimeMs int32     `json:"watch_time_ms"`
+	Completed   bool      `json:"completed"`
+	CreatedAt   time.Time `json:"created_at"`
+}

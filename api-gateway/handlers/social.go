@@ -64,6 +64,7 @@ type socialStore interface {
 	GetCommentByID(ctx context.Context, id uuid.UUID) (db.GetCommentByIDRow, error)
 	ListCommentsByVideo(ctx context.Context, arg db.ListCommentsByVideoParams) ([]db.ListCommentsByVideoRow, error)
 	IncrementViews(ctx context.Context, id uuid.UUID) error
+	InsertVideoViewEvent(ctx context.Context, arg db.InsertVideoViewEventParams) error
 }
 
 // socialTxStore is the consumer-side interface the social tx
@@ -310,11 +311,30 @@ func (h *SocialHandler) UnlikeVideo(c echo.Context) error {
 	})
 }
 
+// trackViewRequest is the optional body of the view
+// endpoint (FYP). Both fields are optional: a bare POST with
+// no body keeps the pre-FYP behaviour (one view, no
+// telemetry). watch_time_ms is capped at 24h so a bogus
+// client cannot overflow the INTEGER column.
+type trackViewRequest struct {
+	WatchTimeMS *int  `json:"watch_time_ms"`
+	Completed   *bool `json:"completed"`
+}
+
+const maxTrackViewWatchTimeMS = 24 * 60 * 60 * 1000
+
 // TrackView handles POST /api/videos/:id/view
 // (FR-FEED-05). There is deliberately NO per-user
 // dedup: every POST counts one view. The increment is
 // a single atomic UPDATE; no tx is needed beyond the
 // statement itself.
+//
+// FYP extension: an optional {watch_time_ms, completed}
+// body is recorded in video_view_events so the For-You
+// ranking sees the interaction on the very next request.
+// The response shape is unchanged. The event insert is
+// best-effort: a signal-table failure must not turn a
+// successfully counted view into a 500.
 func (h *SocialHandler) TrackView(c echo.Context) error {
 	if h.Queries == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "social handler not configured"))
@@ -325,12 +345,38 @@ func (h *SocialHandler) TrackView(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 
+	var req trackViewRequest
+	if c.Request().ContentLength > 0 || strings.Contains(c.Request().Header.Get(echo.HeaderContentType), "json") {
+		if err := c.Bind(&req); err != nil {
+			return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid JSON body"))
+		}
+	}
+	watchTimeMS := 0
+	if req.WatchTimeMS != nil {
+		if *req.WatchTimeMS < 0 || *req.WatchTimeMS > maxTrackViewWatchTimeMS {
+			return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "watch_time_ms out of range"))
+		}
+		watchTimeMS = *req.WatchTimeMS
+	}
+	completed := false
+	if req.Completed != nil {
+		completed = *req.Completed
+	}
+
 	if _, err := assertVideoOwnerOrVisible(ctx, h.Queries, user.ID, videoID); err != nil {
 		return shared.RespondError(c, err)
 	}
 	if err := h.Queries.IncrementViews(ctx, videoID); err != nil {
 		slog.Error("IncrementViews failed", "err", err, "video_id", videoID)
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "track view"))
+	}
+	if err := h.Queries.InsertVideoViewEvent(ctx, db.InsertVideoViewEventParams{
+		UserID:      user.ID,
+		VideoID:     videoID,
+		WatchTimeMs: int32(watchTimeMS),
+		Completed:   completed,
+	}); err != nil {
+		slog.Warn("InsertVideoViewEvent failed", "err", err, "video_id", videoID, "user_id", user.ID)
 	}
 	refreshed, ferr := h.Queries.GetVideoByID(ctx, videoID)
 	if ferr != nil {

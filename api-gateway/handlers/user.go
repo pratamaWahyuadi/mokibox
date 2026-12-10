@@ -738,8 +738,8 @@ func parseLimit(raw string) (int, error) {
 	if raw == "" {
 		return videoListDefaultLimit, nil
 	}
-	var n int
-	if _, err := fmt.Sscanf(raw, "%d", &n); err != nil {
+	n, err := strconv.Atoi(raw)
+	if err != nil {
 		return 0, fmt.Errorf("limit must be an integer")
 	}
 	if n <= 0 {

@@ -1142,6 +1142,20 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          }
+        },
+        "description": "Increments views_count and (optional body) records watch telemetry in video_view_events so the For-You ranking sees the interaction immediately.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackViewRequest"
+              }
+            }
           }
         }
       }
@@ -3749,6 +3763,42 @@
           }
         }
       }
+    },
+    "/api/feed/for-you": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "getForYouFeed",
+        "summary": "For-You feed: request-time personalised ranking of the same visible READY videos as /api/feed/home.",
+        "description": "Auth OPTIONAL. Anonymous callers are ranked by popularity + freshness + deterministic jitter. A logged-in viewer additionally gets topic affinity from their likes/views, author affinity, and a seen penalty. Ranking is computed in the existing Postgres request path; no Redis, worker, or precomputed affinity table. The chronological home feed is unchanged.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ForYouLimit"
+          },
+          {
+            "$ref": "#/components/parameters/ForYouCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [VideoObject] ranked by score.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3922,6 +3972,27 @@
         "schema": {
           "type": "string",
           "maxLength": 100
+        }
+      },
+      "ForYouLimit": {
+        "name": "limit",
+        "in": "query",
+        "required": false,
+        "description": "Page size (1-20). Default 10. Values above 20 are capped.",
+        "schema": {
+          "type": "integer",
+          "default": 10,
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "ForYouCursor": {
+        "name": "cursor",
+        "in": "query",
+        "required": false,
+        "description": "Opaque cursor from the previous response's pagination.next_cursor. It freezes the offset, ranking seed, and as_of clock for the session; do not synthesise one by hand.",
+        "schema": {
+          "type": "string"
         }
       }
     },
@@ -6208,6 +6279,23 @@
                 "example": "123456789012345678"
               }
             }
+          }
+        }
+      },
+      "TrackViewRequest": {
+        "type": "object",
+        "description": "Optional view telemetry for the For-You feed. One view is always counted and one video_view_events row is written per view; this body only adds the optional watch_time_ms/completed signals. The body may be omitted entirely.",
+        "additionalProperties": false,
+        "properties": {
+          "watch_time_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400000,
+            "description": "Watch duration in milliseconds (0..24h)."
+          },
+          "completed": {
+            "type": "boolean",
+            "description": "True when the viewer finished the video."
           }
         }
       }
