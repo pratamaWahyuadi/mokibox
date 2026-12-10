@@ -72,6 +72,9 @@ func (s *stubUserStore) UpdatePendingVideoMetadata(ctx context.Context, arg db.U
 func (s *stubUserStore) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error) {
 	return db.Video{}, errors.New("stubUserStore: MarkVideoDeleted not scripted")
 }
+func (s *stubUserStore) UpdateVideoDownloadPermission(ctx context.Context, arg db.UpdateVideoDownloadPermissionParams) (db.Video, error) {
+	return db.Video{}, errors.New("stubUserStore: UpdateVideoDownloadPermission not scripted")
+}
 func (s *stubUserStore) GetVideoDetail(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {
 	if s.getVideoDetail == nil {
 		return db.GetVideoDetailRow{}, errors.New("stubUserStore: getVideoDetail not scripted")

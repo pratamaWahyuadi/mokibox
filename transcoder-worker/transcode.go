@@ -362,6 +362,28 @@ func (w *Worker) HandleTranscode(ctx context.Context, t *asynq.Task) error {
 	}
 	uploadedKeys = append(uploadedKeys, masterKey)
 
+	// Issue #121: dedicated download artifact. Remux the
+	// 720p HLS output to MP4 without re-encoding (the
+	// variant is already H.264/AAC), then faststart so the
+	// browser can start saving immediately. This is
+	// deliberately NON-FATAL: a remux/upload failure must
+	// not fail the video; it simply publishes READY with
+	// download_key NULL (can_download=false).
+	downloadKey := fmt.Sprintf("downloads/%s/video.mp4", videoID)
+	downloadPath := filepath.Join(workDir, "download.mp4")
+	playlist720 := filepath.Join(workDir, hlsPrefix, "720p", "index.m3u8")
+	downloadReady := false
+	if err := w.runFFmpeg(ctx, buildDownloadArgs(playlist720, downloadPath), workDir); err != nil {
+		w.Logger.Warn("transcode handler: mp4 remux failed (non-fatal)",
+			"err", err, "video_id", videoID)
+	} else if err := w.R2.UploadFile(ctx, downloadKey, downloadPath, "video/mp4"); err != nil {
+		w.Logger.Warn("transcode handler: upload mp4 failed (non-fatal)",
+			"err", err, "video_id", videoID, "key", downloadKey)
+	} else {
+		downloadReady = true
+		uploadedKeys = append(uploadedKeys, downloadKey)
+	}
+
 	// Re-check status. If the row was DELETED between
 	// our first read and now, all the uploads above
 	// are orphans; schedule cleanup and return
@@ -385,6 +407,32 @@ func (w *Worker) HandleTranscode(ctx context.Context, t *asynq.Task) error {
 			"video_id", videoID, "status", fresh.Status, "uploaded_count", len(uploadedKeys))
 		cleanupOnFailure()
 		return nil
+	}
+
+	// Persist the download key BEFORE the READY flip. The
+	// query is guarded by status='PROCESSING' so a
+	// concurrent delete makes it a no-op; a DB error is
+	// non-fatal for the same reason as the remux above,
+	// but the just-uploaded artifact must be cleaned up so
+	// it does not become an orphan.
+	if downloadReady {
+		if _, err := w.Queries.SetVideoDownloadKey(ctx, db.SetVideoDownloadKeyParams{
+			ID:          videoID,
+			DownloadKey: sql.NullString{String: downloadKey, Valid: true},
+		}); err != nil {
+			w.Logger.Warn("transcode handler: persist download key failed (non-fatal)",
+				"err", err, "video_id", videoID)
+			if _, qerr := shared.EnqueueCleanupObjects(w.Asynq, shared.CleanupObjectsPayload{
+				Keys: []string{downloadKey},
+			}); qerr != nil {
+				w.Logger.Warn("transcode handler: enqueue cleanup download artifact", "err", qerr,
+					"video_id", videoID)
+			}
+			// Drop it from the failure-cleanup set: the
+			// explicit enqueue above owns it now.
+			uploadedKeys = removeKey(uploadedKeys, downloadKey)
+			downloadReady = false
+		}
 	}
 
 	// Mark READY. MarkVideoReady has WHERE status='PROCESSING',
@@ -422,10 +470,27 @@ func (w *Worker) HandleTranscode(ctx context.Context, t *asynq.Task) error {
 		"video_id", videoID,
 		"hls_prefix", hlsPrefix,
 		"thumbnail_key", thumbnailKey,
+		"download_ready", downloadReady,
 		"duration_sec", int32(math.Round(durationSec)),
 		"retry_count", incremented.RetryCount,
 	)
 	return nil
+}
+
+// removeKey returns keys without the first occurrence of
+// target. Used when a non-fatal download-key failure hands
+// the artifact to its own cleanup task.
+func removeKey(keys []string, target string) []string {
+	out := keys[:0]
+	removed := false
+	for _, k := range keys {
+		if !removed && k == target {
+			removed = true
+			continue
+		}
+		out = append(out, k)
+	}
+	return out
 }
 
 // markFailedDetached marks the video FAILED using a context
@@ -508,6 +573,12 @@ func buildVariantArgs(sourcePath, indexPath, segmentPattern string, v struct {
 		"-c:v", "libx264",
 		"-preset", "veryfast",
 		"-crf", "23",
+		// Issue #139: ffmpeg inherits the source pixel format
+		// otherwise, so 10-bit/4:2:2 uploads would yield
+		// yuv420p10le/yuv422p variants that Safari/iOS cannot
+		// play. The download MP4 is a -c copy remux of the 720p
+		// variant, so it inherits this guarantee too.
+		"-pix_fmt", "yuv420p",
 		"-c:a", "aac",
 		"-b:a", "128k",
 		"-hls_time", "6",
@@ -517,9 +588,24 @@ func buildVariantArgs(sourcePath, indexPath, segmentPattern string, v struct {
 	}
 }
 
-// buildThumbnailArgs assembles the ffmpeg argv for the
-// single-frame JPEG thumbnail (frame at 00:00:01, width
-// scaled to 480).
+// buildDownloadArgs assembles the ffmpeg argv that remuxes
+// the 720p HLS variant into a faststart MP4. No re-encode:
+// the variant is already H.264/AAC, so -c copy keeps the
+// worker CPU cost low and the quality identical to playback.
+func buildDownloadArgs(playlistPath, mp4Path string) []string {
+	return []string{
+		"-y",
+		"-i", playlistPath,
+		"-c", "copy",
+		"-bsf:a", "aac_adtstoasc",
+		"-movflags", "+faststart",
+		"-f", "mp4",
+		mp4Path,
+	}
+}
+
+// buildThumbnailArgs produces a single-frame JPEG at t=1s (or frame 0
+// if shorter). 480p width keeps thumbnail size small; aspect preserved.
 func buildThumbnailArgs(sourcePath, thumbPath string) []string {
 	return []string{
 		"-y",

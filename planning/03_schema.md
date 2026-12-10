@@ -285,6 +285,7 @@ Menyimpan data profil minimal. **Email dari Zitadel tidak disimpan.**
 | `pending_avatar_key` | `TEXT` | NULL | – | Key upload avatar yang menunggu confirm, terikat pada user. |
 | `pending_avatar_expires_at` | `TIMESTAMPTZ` | NULL | – | Batas waktu confirm upload avatar; harus NULL bersamaan dengan `pending_avatar_key`. |
 | `is_private` | `BOOLEAN` | NOT NULL | `FALSE` | Akun private. Jika `TRUE`, hanya follower yang bisa lihat video. |
+| `default_allow_download` | `BOOLEAN` | NOT NULL | `TRUE` | Default izin download untuk **video baru** (migrasi 020). Tidak mengubah video lama; ubah per-video lewat endpoint owner. |
 | `is_active` | `BOOLEAN` | NOT NULL | `TRUE` | `FALSE` untuk user dinonaktifkan/dihapus. Cek di auth middleware. |
 | `deleted_at` | `TIMESTAMPTZ` | NULL | – | Diisi saat event `user.deleted`. |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu registrasi lokal. |
@@ -315,6 +316,8 @@ Menyimpan metadata video, status transcode, dan lokasi objek di R2.
 | `likes_count` | `INTEGER` | NOT NULL, CHECK `>= 0` | `0` | Counter like, di-update dalam transaksi yang sama dengan tabel `likes`. |
 | `views_count` | `INTEGER` | NOT NULL, CHECK `>= 0` | `0` | Counter view. Tidak ada deduplikasi per user. |
 | `comments_count` | `INTEGER` | NOT NULL, CHECK `>= 0` | `0` | Total komentar termasuk reply. |
+| `allow_download` | `BOOLEAN` | NOT NULL | `TRUE` | Switch download per-video (migrasi 020). Diwarisi dari `users.default_allow_download` saat upload-intent; owner bisa mengubahnya. |
+| `download_key` | `TEXT` | NULL | – | Object key artefak MP4 khusus download (`downloads/<video_id>/video.mp4`). NULL sampai worker/backfill selesai; `source.mp4` dan `r2_key` tidak pernah disajikan. |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `NOW()` | Waktu dibuat. Dipakai untuk sorting feed. |
 | `deleted_at` | `TIMESTAMPTZ` | NULL, CHECK dengan status | – | Diisi saat `status = 'DELETED'`. Dipakai cleanup 24 jam. |
 
@@ -324,6 +327,12 @@ Menyimpan metadata video, status transcode, dan lokasi objek di R2.
 - `idx_videos_feed` → partial B-Tree `(status, created_at DESC) WHERE status = 'READY'`. Mempercepat home feed.
 - `idx_videos_deleted_cleanup` → partial B-Tree `(status, deleted_at) WHERE status = 'DELETED'`. Mempercepat cleanup job 1×24 jam.
 - `uq_videos_one_pending_upload_per_user` → partial unique `(user_id) WHERE status = 'PENDING_UPLOAD'`. Menjamin tidak ada dua pending upload untuk user yang sama.
+
+**Download (migrasi 020, issue #121):**
+- `videos.allow_download` diisi dari `users.default_allow_download` pada `InsertVideo`, bukan hardcode `TRUE`, sehingga user yang mematikan default tidak perlu mematikan tiap upload baru.
+- `videos.download_key` hanya diisi worker setelah artefak `downloads/<video_id>/video.mp4` berhasil di-upload, lalu `MarkVideoReady` dipanggil. Backfill untuk video READY lama memakai query yang dijaga `status = 'READY' AND download_key IS NULL`.
+- Tidak ada kolom `downloads_count`; metrik download hanya berupa structured log.
+- Cleanup akun/video menghapus `downloads/<video_id>/`, jadi artefak tidak menjadi orphan meskipun key-nya sudah tidak dipakai.
 
 ---
 

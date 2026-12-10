@@ -3763,6 +3763,133 @@
         }
       }
     },
+    "/api/videos/{id}/download": {
+      "get": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "downloadVideo",
+        "summary": "Get a short-lived download URL for the video's MP4 artifact.",
+        "description": "Authenticated. Reuses the detail visibility rule, then requires the owner's per-video switch (or ownership) and a completed MP4 artifact. The artifact is always the worker-produced H.264/AAC faststart MP4; the raw upload and R2 object keys are never returned or logged. Per-user rate limit: DOWNLOAD_RATE_LIMIT_PER_HOUR (default 20/hour). 403 DOWNLOAD_DISABLED = visible video, downloads switched off. 409 DOWNLOAD_NOT_READY = visible video without a ready artifact. 404 = missing or not visible (anti-enumeration).",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presigned download URL.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoDownloadData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "DOWNLOAD_DISABLED: the owner disabled downloads.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "DOWNLOAD_NOT_READY: no MP4 artifact yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
+    "/api/videos/{id}/download-permission": {
+      "patch": {
+        "tags": [
+          "Videos"
+        ],
+        "operationId": "updateVideoDownloadPermission",
+        "summary": "Owner-only per-video download switch.",
+        "description": "Only the video owner may change this. Non-owner and missing/DELETED ids collapse to 404 so the endpoint cannot be used for enumeration. Does not affect the account default for future uploads.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadPermissionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated switch.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPermissionData"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
+          }
+        }
+      }
+    },
     "/v/{id}": {
       "get": {
         "tags": [
@@ -3803,7 +3930,7 @@
         ],
         "operationId": "getVideoShareThumbnail",
         "summary": "Stable thumbnail for the Open Graph preview.",
-        "description": "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never see an expiring R2 signature. Same visibility rule as /v/:id. Cache-Control: public, max-age=86400, immutable.",
+        "description": "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never see an expiring R2 signature. Same visibility rule as /v/:id. Cache-Control: public, max-age=3600 (not immutable) with a strong ETag.",
         "parameters": [
           {
             "$ref": "#/components/parameters/VideoId"
@@ -4033,7 +4160,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "Machine-readable code from shared/errors.go, e.g. VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, VIDEO_STATUS_CONFLICT, AVATAR_UPLOAD_CONFLICT, VIDEO_NOT_READY, UPLOAD_MISSING, UPLOAD_SIZE_INVALID, SELF_FOLLOW_NOT_ALLOWED, WEBHOOK_INVALID_SIGNATURE, WEBHOOK_EVENT_UNSUPPORTED, INTERNAL_ERROR, RATE_LIMITED.",
+                "description": "Machine-readable code from shared/errors.go, e.g. VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, VIDEO_STATUS_CONFLICT, AVATAR_UPLOAD_CONFLICT, VIDEO_NOT_READY, UPLOAD_MISSING, UPLOAD_SIZE_INVALID, DOWNLOAD_DISABLED, DOWNLOAD_NOT_READY, SELF_FOLLOW_NOT_ALLOWED, WEBHOOK_INVALID_SIGNATURE, WEBHOOK_EVENT_UNSUPPORTED, INTERNAL_ERROR, RATE_LIMITED.",
                 "example": "NOT_FOUND"
               },
               "message": {
@@ -4132,8 +4259,15 @@
                 "format": "date-time",
                 "nullable": true,
                 "description": "Timestamp of the user's last username change (RFC3339). null = never changed; the first change is always allowed. Next change allowed at username_changed_at + 7 days."
+              },
+              "default_allow_download": {
+                "type": "boolean",
+                "description": "Account default applied to NEW uploads. Existing videos keep their own allow_download value; change a single video through PATCH /api/videos/{id}/download-permission."
               }
-            }
+            },
+            "required": [
+              "default_allow_download"
+            ]
           }
         ]
       },
@@ -4299,6 +4433,15 @@
             },
             "description": "Canonical (lowercase, '#'-less) hashtag names linked to the video. Always an array; empty when none."
           },
+          "can_download": {
+            "type": "boolean",
+            "description": "True when the caller may request a download right now: authenticated viewer, status READY, a generated MP4 artifact exists, and the viewer is the owner or the owner left allow_download=true. Always false for anonymous callers."
+          },
+          "allow_download": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Per-video owner switch. Present ONLY for the owner (is_owner=true); omitted for anonymous and non-owner callers because it is owner configuration."
+          },
           "share_url": {
             "type": "string",
             "nullable": true,
@@ -4322,6 +4465,7 @@
           "is_owner",
           "user",
           "hashtags",
+          "can_download",
           "share_url"
         ]
       },
@@ -4387,6 +4531,15 @@
           },
           "is_owner": {
             "type": "boolean"
+          },
+          "can_download": {
+            "type": "boolean",
+            "description": "True when the caller may request a download right now: authenticated viewer, status READY, a generated MP4 artifact exists, and the viewer is the owner or the owner left allow_download=true. Always false for anonymous callers."
+          },
+          "allow_download": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Per-video owner switch. Present ONLY for the owner (is_owner=true); omitted for anonymous and non-owner callers because it is owner configuration."
           }
         },
         "required": [
@@ -4404,7 +4557,8 @@
           "thumbnail_url",
           "hls_playlist_url",
           "liked_by_me",
-          "is_owner"
+          "is_owner",
+          "can_download"
         ]
       },
       "CommentObject": {
@@ -4724,6 +4878,10 @@
           },
           "is_private": {
             "type": "boolean"
+          },
+          "default_allow_download": {
+            "type": "boolean",
+            "description": "Default download permission for NEW uploads (issue #121). Omitted = unchanged. Does not retroactively change existing videos."
           }
         }
       },
@@ -6296,6 +6454,71 @@
             }
           }
         }
+      },
+      "VideoDownloadData": {
+        "type": "object",
+        "description": "Response of GET /api/videos/{id}/download.",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "download_url": {
+            "type": "string",
+            "description": "Short-lived presigned R2 GET. The Content-Disposition attachment (sanitized filename) is baked into the signature. Do not cache."
+          },
+          "filename": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "expires_in_seconds": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "video_id",
+          "download_url",
+          "filename",
+          "size_bytes",
+          "expires_in_seconds"
+        ]
+      },
+      "DownloadPermissionRequest": {
+        "type": "object",
+        "description": "Body of PATCH /api/videos/{id}/download-permission.",
+        "additionalProperties": false,
+        "properties": {
+          "allow_download": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allow_download"
+        ]
+      },
+      "DownloadPermissionData": {
+        "type": "object",
+        "description": "Response of PATCH /api/videos/{id}/download-permission.",
+        "additionalProperties": false,
+        "properties": {
+          "video_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "allow_download": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "video_id",
+          "allow_download"
+        ]
       }
     },
     "responses": {

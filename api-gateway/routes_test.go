@@ -38,19 +38,21 @@ func newRouteTestRouter(t *testing.T, dmEnabled, marketplaceEnabled bool, liveEn
 	t.Cleanup(func() { _ = queue.Close() })
 	sqlDB := &sql.DB{}
 	cfg := &shared.APIConfig{
-		MediaTokenSecret:    "route-test-secret",
-		MediaTokenTTL:       time.Hour,
-		PresignUploadExpiry: time.Minute,
-		DME2EEEnabled:       dmEnabled,
-		DMInboxTTL:          168 * time.Hour,
-		MarketplaceEnabled:  marketplaceEnabled,
-		LiveEnabled:         len(liveEnabled) > 0 && liveEnabled[0],
-		LiveRTMPHost:        "live.example.test",
-		LiveRTMPPort:        1935,
-		LivePublicURL:       "https://live.example.test",
-		LiveTokenTTL:        time.Hour,
-		MediaMTXAPIURL:      "http://127.0.0.1:1",
-		LiveAuthSecret:      "route-test-live-secret",
+		MediaTokenSecret:         "route-test-secret",
+		MediaTokenTTL:            time.Hour,
+		PresignUploadExpiry:      time.Minute,
+		DME2EEEnabled:            dmEnabled,
+		DMInboxTTL:               168 * time.Hour,
+		MarketplaceEnabled:       marketplaceEnabled,
+		LiveEnabled:              len(liveEnabled) > 0 && liveEnabled[0],
+		LiveRTMPHost:             "live.example.test",
+		LiveRTMPPort:             1935,
+		LivePublicURL:            "https://live.example.test",
+		LiveTokenTTL:             time.Hour,
+		MediaMTXAPIURL:           "http://127.0.0.1:1",
+		LiveAuthSecret:           "route-test-live-secret",
+		DownloadURLTTL:           5 * time.Minute,
+		DownloadRateLimitPerHour: 20,
 	}
 	return NewRouter(RouterDeps{
 		Queries:           db.New(sqlDB),
@@ -183,6 +185,24 @@ func TestLiveRoutesFollowFeatureFlag(t *testing.T) {
 			key := want.method + " " + want.path
 			if routes[key] != enabled {
 				t.Fatalf("enabled=%v route %s present=%v", enabled, key, routes[key])
+			}
+		}
+	}
+}
+
+// TestShareRoutesAcceptGetAndHead pins issue #145: link-preview
+// bots and uptime monitors probe with HEAD, so both share routes
+// must be registered for GET and HEAD.
+func TestShareRoutesAcceptGetAndHead(t *testing.T) {
+	router := newRouteTestRouter(t, false, false)
+	routes := make(map[string]bool)
+	for _, route := range router.Routes() {
+		routes[route.Method+" "+route.Path] = true
+	}
+	for _, path := range []string{"/v/:id", "/v/:id/thumbnail"} {
+		for _, method := range []string{"GET", "HEAD"} {
+			if !routes[method+" "+path] {
+				t.Errorf("route %s %s is not registered", method, path)
 			}
 		}
 	}

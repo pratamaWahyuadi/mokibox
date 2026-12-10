@@ -587,13 +587,15 @@ type userVideoItem struct {
 	CreatedAt       string    `json:"created_at"`
 	ThumbnailURL    *string   `json:"thumbnail_url"`
 	HLSPlaylistURL  *string   `json:"hls_playlist_url"`
+	CanDownload     bool      `json:"can_download"`
+	AllowDownload   *bool     `json:"allow_download,omitempty"`
 	LikedByMe       *bool     `json:"liked_by_me"`
 	IsOwner         bool      `json:"is_owner"`
 }
 
 // videoToItem maps a sqlc Video to the wire subset. nil
 // URLs are intentional (see userVideoItem doc).
-func videoToItem(v db.ListVideosByUserRow, isOwner bool) userVideoItem {
+func videoToItem(v db.ListVideosByUserRow, isOwner bool, hasViewer bool) userVideoItem {
 	item := userVideoItem{
 		ID:            v.ID,
 		UserID:        v.UserID,
@@ -605,6 +607,10 @@ func videoToItem(v db.ListVideosByUserRow, isOwner bool) userVideoItem {
 		CreatedAt:     v.CreatedAt.UTC().Format("2006-01-02T15:04:05.999999Z07:00"),
 		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(v.Hashtags),
+		CanDownload:   canDownload(hasViewer, isOwner, v.Status, v.DownloadKey, v.AllowDownload),
+	}
+	if isOwner {
+		item.AllowDownload = ownerAllowDownload(isOwner, v.AllowDownload)
 	}
 	if v.Title.Valid {
 		t := v.Title.String
@@ -717,7 +723,7 @@ func (h *UserHandler) GetUserVideos(c echo.Context) error {
 
 	items := make([]userVideoItem, 0, len(videos))
 	for _, v := range videos {
-		items = append(items, videoToItem(v, isOwner))
+		items = append(items, videoToItem(v, isOwner, true))
 	}
 
 	var nextCursor *string

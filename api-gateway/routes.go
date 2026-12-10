@@ -86,6 +86,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -468,8 +469,13 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	// stable instead of an expiring R2 signature. Both routes
 	// are anonymous and per-IP rate limited; failures are 404
 	// with no metadata.
-	e.GET("/v/:id", vh.SharePage, detailRateLimit)
-	e.GET("/v/:id/thumbnail", vh.ShareThumbnail, detailRateLimit)
+	//
+	// HEAD is registered next to GET (#145): link-preview bots,
+	// uptime monitors and CDNs probe with HEAD, and Go's server
+	// drops the body for HEAD automatically.
+	shareMethods := []string{http.MethodGet, http.MethodHead}
+	e.Match(shareMethods, "/v/:id", vh.SharePage, detailRateLimit)
+	e.Match(shareMethods, "/v/:id/thumbnail", vh.ShareThumbnail, detailRateLimit)
 
 	// Phase 8.B: delete video (owner only). The
 	// handler tombstones the row (status=DELETED +
@@ -618,6 +624,25 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		e.GET("/api/live/streams/:id", lh.GetStream, liveReadLimit)
 		e.POST("/api/live/mediamtx/auth", lh.MediaMTXAuth)
 	}
+
+	// Video download (issue #121). The 404/403/409 decision is made
+	// by the handler (visibility-first). Rate limit is per authenticated
+	// user and separate from feed/upload buckets.
+	downloadPerHour := d.Cfg.DownloadRateLimitPerHour
+	if downloadPerHour <= 0 {
+		downloadPerHour = middleware.DefaultDownloadRateLimitPerHour
+	}
+	downloadRateLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(downloadPerHour) / 3600.0),
+		Burst:         middleware.DownloadRateLimitBurst,
+		TTL:           2 * time.Hour,
+		SweepInterval: 10 * time.Minute,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for video downloads: %v", err))
+	}
+	api.GET("/videos/:id/download", vh.DownloadVideo, downloadRateLimit)
+	api.PATCH("/videos/:id/download-permission", vh.UpdateDownloadPermission)
 
 	// Public API-contract docs: the raw OpenAPI spec and a
 	// minimal Swagger UI index, mounted outside the auth

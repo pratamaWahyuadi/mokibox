@@ -71,9 +71,42 @@ type VideoObject struct {
 	ThumbnailURL    *string      `json:"thumbnail_url"`
 	HLSPlaylistURL  *string      `json:"hls_playlist_url"`
 	ShareURL        *string      `json:"share_url"`
+	CanDownload     bool         `json:"can_download"`
+	AllowDownload   *bool        `json:"allow_download,omitempty"`
 	LikedByMe       bool         `json:"liked_by_me"`
 	IsOwner         bool         `json:"is_owner"`
 	User            *UserSummary `json:"user"`
+}
+
+// canDownload mirrors the server-side rule used by
+// GET /api/videos/:id/download:
+//
+//	hasViewer && READY && download_key != NULL &&
+//	(isOwner || allow_download)
+//
+// Anonymous viewers always get false (downloads require
+// login), and a READY row without an artifact is false so
+// the client does not show a button that would 409.
+func canDownload(hasViewer, isOwner bool, status string, downloadKey sql.NullString, allowDownload bool) bool {
+	if !hasViewer || status != "READY" {
+		return false
+	}
+	if !downloadKey.Valid || downloadKey.String == "" {
+		return false
+	}
+	return isOwner || allowDownload
+}
+
+// ownerAllowDownload exposes the per-video switch only to
+// the owner. Other viewers see null (omitted) because the
+// value is owner configuration, not part of the public
+// VideoObject.
+func ownerAllowDownload(isOwner, allowDownload bool) *bool {
+	if !isOwner {
+		return nil
+	}
+	v := allowDownload
+	return &v
 }
 
 // presignTTL is the expiry applied to both R2 thumbnail

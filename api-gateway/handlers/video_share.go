@@ -43,6 +43,13 @@ import (
 // the gateway.
 const shareThumbnailMaxBytes int64 = 5 * 1024 * 1024
 
+// shareThumbnailCacheControl is deliberately short and NOT
+// immutable (#144): the thumbnail lives at a stable URL, so when
+// an owner turns the account private or deletes the video, a
+// 24h immutable cache would keep serving it from CDNs/browsers.
+// One hour plus the strong ETag keeps revalidation cheap (304).
+const shareThumbnailCacheControl = "public, max-age=3600"
+
 // SharePage serves the Open Graph HTML for a public video.
 // It never returns metadata for a video the anonymous public
 // cannot watch.
@@ -123,12 +130,12 @@ func (h *VideoHandler) ShareThumbnail(c echo.Context) error {
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
 	if ifNoneMatch(c.Request().Header.Get("If-None-Match"), etag) {
 		c.Response().Header().Set("ETag", etag)
-		c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=86400, immutable")
+		c.Response().Header().Set(echo.HeaderCacheControl, shareThumbnailCacheControl)
 		c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 		return c.NoContent(http.StatusNotModified)
 	}
 	c.Response().Header().Set("ETag", etag)
-	c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=86400, immutable")
+	c.Response().Header().Set(echo.HeaderCacheControl, shareThumbnailCacheControl)
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.Blob(http.StatusOK, contentType, body)
 }

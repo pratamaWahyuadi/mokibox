@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -411,7 +412,7 @@ func TestShareThumbnail_StreamsStableImage(t *testing.T) {
 	if ct := rec.Header().Get(echo.HeaderContentType); !strings.HasPrefix(ct, "image/") {
 		t.Errorf("content-type = %q", ct)
 	}
-	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=86400, immutable" {
+	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=3600" {
 		t.Errorf("cache-control = %q", cc)
 	}
 	etag := rec.Header().Get("ETag")
@@ -554,4 +555,58 @@ func TestGetVideoDetail_AnonymousRateLimit429(t *testing.T) {
 	}
 	rec := anonymousRequest(e, http.MethodGet, "/api/videos/"+testVideoID.String(), nil)
 	assertErrCode(t, rec, http.StatusTooManyRequests, shared.CodeRateLimited)
+}
+
+// TestShare_HeadMirrorsGetWithoutBody pins issue #145 against a
+// real HTTP server (httptest.ResponseRecorder does not strip the
+// body of a HEAD response the way net/http does).
+func TestShare_HeadMirrorsGetWithoutBody(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0test-jpeg-bytes")
+	store := &stubUserStore{
+		getVideoDetail: func(context.Context, db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {
+			return shareDetailRow("READY", false), nil
+		},
+		getUserByID: func(context.Context, uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+	}
+	r2 := &stubR2{
+		getObject: func(context.Context, string, int64) ([]byte, error) { return jpeg, nil },
+	}
+	vh := newVideoHandlerForTest(store, &stubVideoTxRunner{}, r2, &stubEnqueuer{}, testShareCfg)
+	e := echo.New()
+	methods := []string{http.MethodGet, http.MethodHead}
+	e.Match(methods, "/v/:id", vh.SharePage)
+	e.Match(methods, "/v/:id/thumbnail", vh.ShareThumbnail)
+	srv := httptest.NewServer(e)
+	defer srv.Close()
+
+	for _, path := range []string{"/v/" + testVideoID.String(), "/v/" + testVideoID.String() + "/thumbnail"} {
+		get, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		getBody, _ := io.ReadAll(get.Body)
+		get.Body.Close()
+
+		head, err := http.Head(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		headBody, _ := io.ReadAll(head.Body)
+		head.Body.Close()
+
+		if head.StatusCode != http.StatusOK || get.StatusCode != http.StatusOK {
+			t.Fatalf("%s: GET=%d HEAD=%d, want both 200", path, get.StatusCode, head.StatusCode)
+		}
+		if len(headBody) != 0 {
+			t.Errorf("%s: HEAD returned a %d-byte body", path, len(headBody))
+		}
+		if len(getBody) == 0 {
+			t.Errorf("%s: GET returned an empty body", path)
+		}
+		for _, h := range []string{"Cache-Control", "Content-Type", "Etag"} {
+			if get.Header.Get(h) != head.Header.Get(h) {
+				t.Errorf("%s: header %s differs: GET=%q HEAD=%q", path, h, get.Header.Get(h), head.Header.Get(h))
+			}
+		}
+	}
 }

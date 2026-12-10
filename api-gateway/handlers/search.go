@@ -213,6 +213,8 @@ func videoObjectFromSearchRow(ctx context.Context, r2 r2ObjectStore, cfg *shared
 		LikedByMe:     r.LikedByMe,
 		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(r.Hashtags),
+		CanDownload:   canDownload(hasViewer, isOwner, r.Status, r.DownloadKey, r.AllowDownload),
+		AllowDownload: ownerAllowDownload(isOwner, r.AllowDownload),
 	}
 	if r.Title.Valid {
 		v := r.Title.String
