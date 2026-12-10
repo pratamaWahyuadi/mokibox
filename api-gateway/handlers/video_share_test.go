@@ -427,6 +427,91 @@ func TestShareThumbnail_StreamsStableImage(t *testing.T) {
 	}
 }
 
+func TestShareThumbnail_ConditionalWeakAndList(t *testing.T) {
+	jpeg := []byte("\xff\xd8\xff\xe0test-jpeg-bytes")
+	store := &stubUserStore{
+		getVideoDetail: func(context.Context, db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {
+			return shareDetailRow("READY", false), nil
+		},
+		getUserByID: func(context.Context, uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+	}
+	r2 := &stubR2{
+		getObject: func(context.Context, string, int64) ([]byte, error) { return jpeg, nil },
+	}
+	vh := newVideoHandlerForTest(store, &stubVideoTxRunner{}, r2, &stubEnqueuer{}, testShareCfg)
+	e := echo.New()
+	e.GET("/v/:id/thumbnail", vh.ShareThumbnail)
+
+	rec := anonymousRequest(e, http.MethodGet, "/v/"+testVideoID.String()+"/thumbnail", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag")
+	}
+
+	header := func(value string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v/"+testVideoID.String()+"/thumbnail", nil)
+		req.Header.Set("If-None-Match", value)
+		r := httptest.NewRecorder()
+		e.ServeHTTP(r, req)
+		return r
+	}
+
+	for name, value := range map[string]string{
+		"weak":         "W/" + etag,
+		"list":         `"unrelated", ` + etag,
+		"wildcard":     "*",
+		"padded-list":  "  " + `"a"` + " , " + etag + "  ",
+		"weak-in-list": `"a", W/` + etag,
+	} {
+		if r := header(value); r.Code != http.StatusNotModified {
+			t.Errorf("%s: status = %d, want 304", name, r.Code)
+		} else if got := r.Header().Get("ETag"); got != etag {
+			t.Errorf("%s: 304 ETag = %q, want %q", name, got, etag)
+		}
+	}
+
+	for name, value := range map[string]string{
+		"empty":           "",
+		"other":           `"unrelated", W/"also-unrelated"`,
+		"prefix":          `"` + etag[1:len(etag)-1] + `0"`,
+		"comma-in-quotes": `"` + etag[1:len(etag)-1] + `,x"`,
+	} {
+		if r := header(value); r.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", name, r.Code)
+		}
+	}
+}
+
+func TestIfNoneMatch(t *testing.T) {
+	const etag = `"abc123"`
+	cases := []struct {
+		header string
+		want   bool
+	}{
+		{``, false},
+		{`"abc123"`, true},
+		{`W/"abc123"`, true},
+		{`W/"abc123" , "zzz"`, true},
+		{`"zzz", W/"abc123"`, true},
+		{`*`, true},
+		{` * `, true},
+		{`"zzz"`, false},
+		{`W/"zzz"`, false},
+		// An entity-tag may contain a comma; splitting on it would
+		// fabricate the tag "abc123" out of `"abc,123"`.
+		{`"abc,123"`, false},
+		{`"abc,123", "zzz"`, false},
+	}
+	for _, tc := range cases {
+		if got := ifNoneMatch(tc.header, etag); got != tc.want {
+			t.Errorf("ifNoneMatch(%q) = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+}
+
 func TestShareThumbnail_Private404(t *testing.T) {
 	store := &stubUserStore{
 		getVideoDetail: func(context.Context, db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {

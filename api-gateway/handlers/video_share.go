@@ -121,7 +121,7 @@ func (h *VideoHandler) ShareThumbnail(c echo.Context) error {
 	}
 	sum := sha256.Sum256(body)
 	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-	if match := c.Request().Header.Get("If-None-Match"); match == etag {
+	if ifNoneMatch(c.Request().Header.Get("If-None-Match"), etag) {
 		c.Response().Header().Set("ETag", etag)
 		c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=86400, immutable")
 		c.Response().Header().Set("X-Content-Type-Options", "nosniff")
@@ -254,6 +254,45 @@ func (h *VideoHandler) renderShareHTML(videoID uuid.UUID, row db.GetVideoDetailR
 `, escTitle, escDesc, escCanonical, escTitle, escDesc, escCanonical,
 		thumbTag, escTitle, escDesc, redirect, escHref, humanLabel)
 	return []byte(b.String())
+}
+
+// ifNoneMatch reports whether the If-None-Match request header
+// matches etag. RFC 9110 section 13.1.2 requires two lenient
+// behaviours that a plain string comparison misses:
+//   - the value may be a comma-separated list of entity-tags,
+//     and entity-tags may themselves contain commas when quoted;
+//   - comparison is weak, so a client or intermediary may send
+//     W/"<tag>" for the strong tag we emitted.
+//
+// "*" matches any current representation. Only the candidate is
+// unwrapped for weak comparison; our own tag is always strong.
+func ifNoneMatch(headerValue, etag string) bool {
+	value := strings.TrimSpace(headerValue)
+	if value == "" {
+		return false
+	}
+	start := 0
+	inQuotes := false
+	for i := 0; i <= len(value); i++ {
+		if i == len(value) || (value[i] == ',' && !inQuotes) {
+			candidate := strings.TrimSpace(value[start:i])
+			if candidate == "*" {
+				return true
+			}
+			if strings.HasPrefix(candidate, "W/") {
+				candidate = strings.TrimSpace(candidate[len("W/"):])
+			}
+			if candidate == etag {
+				return true
+			}
+			start = i + 1
+			continue
+		}
+		if value[i] == '"' {
+			inQuotes = !inQuotes
+		}
+	}
+	return false
 }
 
 // shareNotFound returns a bodyless 404 with no metadata. It
