@@ -27,9 +27,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -206,16 +206,12 @@ func downloadURLTTL(cfg *shared.APIConfig) time.Duration {
 	return 5 * time.Minute
 }
 
-// downloadFilenameRe keeps only characters that are safe in a
-// Content-Disposition filename. The R2 presigner embeds the
-// result verbatim, so quotes, CR/LF and path separators MUST
-// be removed before it gets there.
-var downloadFilenameRe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
-
 // downloadFilename builds a stable, human-readable filename:
 // <sanitized-title>-<short-id>.mp4. The id suffix keeps two
 // videos with the same title from colliding in the user's
-// Downloads folder.
+// Downloads folder. The title may contain Unicode letters; the
+// R2 presigner derives the ASCII fallback and the RFC 5987
+// `filename*` parameter from it.
 func downloadFilename(title sql.NullString, id uuid.UUID) string {
 	base := "video"
 	if title.Valid && strings.TrimSpace(title.String) != "" {
@@ -224,15 +220,35 @@ func downloadFilename(title sql.NullString, id uuid.UUID) string {
 	return fmt.Sprintf("%s-%s.mp4", base, id.String()[:8])
 }
 
+// sanitizeDownloadFilename keeps Unicode letters, digits and
+// combining marks, maps every other run (spaces, punctuation,
+// quotes, CR/LF, path separators, emoji, bidi/control
+// characters) to a single "-". Bidi overrides (category Cf) and
+// controls are never kept, so a title cannot spoof the file
+// extension in the save dialog.
 func sanitizeDownloadFilename(s string) string {
-	s = downloadFilenameRe.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-_.")
-	if len(s) > 60 {
-		s = s[:60]
+	var b strings.Builder
+	lastDash := true
+	runes := 0
+	for _, r := range s {
+		if runes >= 60 {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r) {
+			b.WriteRune(r)
+			lastDash = false
+			runes++
+			continue
+		}
+		if !lastDash {
+			b.WriteByte('-')
+			lastDash = true
+			runes++
+		}
 	}
-	s = strings.Trim(s, "-_.")
-	if s == "" {
+	out := strings.Trim(b.String(), "-")
+	if out == "" {
 		return "video"
 	}
-	return s
+	return out
 }

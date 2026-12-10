@@ -208,6 +208,32 @@ func TestDownloadFilename_SanitizesUnsafeInput(t *testing.T) {
 	}
 }
 
+func TestDownloadFilename_Unicode(t *testing.T) {
+	short := testVideoID.String()[:8]
+	for _, tc := range []struct{ name, title, want string }{
+		{"indonesian accents", "Résumé kucing lucu", "Résumé-kucing-lucu-" + short + ".mp4"},
+		{"cjk", "猫の動画", "猫の動画-" + short + ".mp4"},
+		{"emoji dropped", "Lucu 😂😂 banget", "Lucu-banget-" + short + ".mp4"},
+		{"only emoji", "😂😂", "video-" + short + ".mp4"},
+		{"bidi override cannot spoof extension", "evil\u202Egpj.exe", "evil-gpj-exe-" + short + ".mp4"},
+		{"path and crlf", "a/b\\c\r\nd", "a-b-c-d-" + short + ".mp4"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := downloadFilename(sql.NullString{String: tc.title, Valid: true}, testVideoID)
+			if got != tc.want {
+				t.Fatalf("filename = %q, want %q", got, tc.want)
+			}
+			if strings.ContainsAny(got, "\u202E\u202D\u200E\u200F") {
+				t.Fatalf("filename contains bidi control: %q", got)
+			}
+		})
+	}
+	long := downloadFilename(sql.NullString{String: strings.Repeat("é", 200), Valid: true}, testVideoID)
+	if n := len([]rune(long)); n > 60+1+8+4 {
+		t.Fatalf("long title not capped: %d runes", n)
+	}
+}
+
 func TestCanDownload(t *testing.T) {
 	key := sql.NullString{String: testDownloadKey, Valid: true}
 	for _, tc := range []struct {

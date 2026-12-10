@@ -836,7 +836,8 @@ Aturan status:
 
 Catatan:
 - Yang disajikan hanya artefak hasil transcode `downloads/<video_id>/video.mp4` (H.264/AAC, faststart). `source.mp4`, `r2_key`, dan object key R2 tidak pernah dikembalikan.
-- `Content-Disposition: attachment; filename="<judul-aman>-<8-char-id>.mp4"` ditanam di signature presigned; nama file dibersihkan dari karakter non-ASCII/path/CR-LF.
+- `Content-Disposition: attachment; filename="<fallback-ascii>"; filename*=UTF-8''<judul-aman-percent-encoded>` ditanam di signature presigned (RFC 6266/5987). `filename*` hanya ada bila judul bukan ASCII murni. Judul dibersihkan: hanya huruf/angka/tanda gabung Unicode yang dipertahankan; spasi, tanda baca, kutip, CR/LF, pemisah path, emoji, dan karakter kontrol/bidi menjadi `-`. Field `filename` pada respons memuat nama Unicode yang sama dengan `filename*`.
+- Varian HLS dan artefak unduhan selalu `yuv420p` (`-pix_fmt yuv420p`), termasuk untuk sumber 10-bit/4:2:2 (issue #139).
 - TTL URL: `DOWNLOAD_URL_TTL` (default `5m`). Rate limit per user: `DOWNLOAD_RATE_LIMIT_PER_HOUR` (default 20/jam, burst 5) pada bucket terpisah dari limiter auth umum.
 - Download dicatat sebagai structured log (video, user, owner, ukuran); tidak ada kolom `downloads_count`.
 

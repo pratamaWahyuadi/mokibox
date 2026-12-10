@@ -151,6 +151,21 @@ func TestPresignGetAttachmentSignsResponseOverrides(t *testing.T) {
 	}
 }
 
+func TestAttachmentDisposition(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"ascii unchanged", "Judul-aman-12345678.mp4", `attachment; filename="Judul-aman-12345678.mp4"`},
+		{"accents", "Résumé-12345678.mp4", `attachment; filename="R-sum-12345678.mp4"; filename*=UTF-8''R%C3%A9sum%C3%A9-12345678.mp4`},
+		{"cjk gets safe ascii fallback", "猫の動画-12345678.mp4", `attachment; filename="video-12345678.mp4"; filename*=UTF-8''%E7%8C%AB%E3%81%AE%E5%8B%95%E7%94%BB-12345678.mp4`},
+		{"quotes never reach header", `a"b`, `attachment; filename="a-b"; filename*=UTF-8''a%22b`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := attachmentDisposition(tc.in); got != tc.want {
+				t.Errorf("attachmentDisposition(%q)\n got: %s\nwant: %s", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPresignPutSizedSignsContentLength(t *testing.T) {
 	c, err := NewR2Client(t.Context(), R2Config{
 		AccountID: "acct", AccessKeyID: "key", SecretAccessKey: "secret",

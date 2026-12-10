@@ -573,6 +573,12 @@ func buildVariantArgs(sourcePath, indexPath, segmentPattern string, v struct {
 		"-c:v", "libx264",
 		"-preset", "veryfast",
 		"-crf", "23",
+		// Issue #139: ffmpeg inherits the source pixel format
+		// otherwise, so 10-bit/4:2:2 uploads would yield
+		// yuv420p10le/yuv422p variants that Safari/iOS cannot
+		// play. The download MP4 is a -c copy remux of the 720p
+		// variant, so it inherits this guarantee too.
+		"-pix_fmt", "yuv420p",
 		"-c:a", "aac",
 		"-b:a", "128k",
 		"-hls_time", "6",
