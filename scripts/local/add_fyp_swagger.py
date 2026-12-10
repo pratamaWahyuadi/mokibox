@@ -56,8 +56,10 @@ def main() -> None:
     schemas["TrackViewRequest"] = ordered(
         type="object",
         description=(
-            "Optional view telemetry for the For-You feed. The body may be omitted "
-            "entirely, which keeps the pre-FYP behaviour: one view, no event row."
+            "Optional view telemetry for the For-You feed. One view is always "
+            "counted and one video_view_events row is written per view; this body "
+            "only adds the optional watch_time_ms/completed signals. The body may "
+            "be omitted entirely."
         ),
         additionalProperties=False,
         properties=ordered(

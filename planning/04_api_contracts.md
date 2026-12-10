@@ -1016,7 +1016,8 @@ interest   = 0.8 * (1 - exp(-min(topic_score, 50) / 10)) + 0.2 * author_affinity
 popularity = clamp01(ln(1 + likes + 2*comments) / ln(51))
 freshness  = clamp01(exp(-umur_hari / 7))
 jitter     = deterministik 0..1 dari hashtextextended(seed_key || ':' || video_id, seed)
-seen_penalty = 0.85 jika viewer sudah punya event tonton untuk video itu, selain itu 1
+seen_penalty = 0.30 jika viewer sudah menuntaskan video itu, 0.85 jika baru menonton sebagian, selain itu 1
+kandidat     = video READY berumur <= 90 hari pada saat as_of (jendela katalog dibatasi agar query tetap murah)
 ```
 
 `topic_score` menjumlahkan bobot tag dari like/view viewer, dan tiap video
@@ -1437,7 +1438,7 @@ Headers:
 Authorization: Bearer <access_token>
 ```
 
-Body (opsional): `{ "watch_time_ms": <int>=0, "completed": <bool>=false }` dipakai untuk sinyal ranking FYP; nilai invalid diabaikan (best-effort, tidak mengubah response). Tanpa body tetap valid.
+Body (opsional): `{ "watch_time_ms": <int>=0, "completed": <bool>=false }` dipakai untuk sinyal ranking FYP; nilai invalid diabaikan (best-effort, tidak mengubah response). Setiap view tetap mencatat satu baris `video_view_events`; tanpa body pun valid.
 
 Response `200 OK`:
 

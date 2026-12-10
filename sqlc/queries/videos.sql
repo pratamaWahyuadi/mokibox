@@ -320,14 +320,24 @@ DELETE FROM videos WHERE id = $1;
 --                 against the same clock.
 -- jitter        = deterministic 0..1 from
 --                 hashtextextended(seed_key || ':' || id, seed).
--- seen_penalty  = 0.85 when the viewer already has a view
---                 event for the candidate, else 1.
+-- seen_penalty  = 0.30 when the viewer completed the
+--                 candidate, 0.85 when the viewer only
+--                 watched it partially, else 1.
 --
 -- Visibility mirrors ListFeedVideos: READY, active owner,
 -- public or followed (viewer's own videos excluded). An
 -- anonymous caller (viewer_id NULL) gets popularity +
 -- freshness + jitter only and seen_penalty = 1.
-WITH engaged AS (
+WITH seen_events AS (
+    SELECT e.video_id,
+           bool_or(e.completed) AS completed
+    FROM video_view_events e
+    WHERE e.user_id = sqlc.narg('viewer_id')::uuid
+      AND e.created_at <= sqlc.arg('as_of')::timestamptz
+      AND e.created_at >= sqlc.arg('as_of')::timestamptz - interval '30 days'
+    GROUP BY e.video_id
+),
+engaged AS (
     SELECT s.video_id,
            MAX(s.like_w)::int AS like_w,
            MAX(s.view_w)::int AS view_w
@@ -335,12 +345,10 @@ WITH engaged AS (
         SELECT l.video_id, 1 AS like_w, 0 AS view_w
         FROM likes l
         WHERE l.user_id = sqlc.narg('viewer_id')::uuid
+          AND l.created_at <= sqlc.arg('as_of')::timestamptz
         UNION ALL
-        SELECT e.video_id, 0, 1
-        FROM video_view_events e
-        WHERE e.user_id = sqlc.narg('viewer_id')::uuid
-          AND e.created_at <= sqlc.arg('as_of')::timestamptz
-          AND e.created_at >= sqlc.arg('as_of')::timestamptz - interval '30 days'
+        SELECT se.video_id, 0, 1
+        FROM seen_events se
     ) s
     GROUP BY s.video_id
 ),
@@ -359,6 +367,13 @@ tag_affinity AS (
     FROM source_signal ss
     JOIN video_hashtags vh2 ON vh2.video_id = ss.video_id
     GROUP BY vh2.hashtag_id
+),
+video_topic AS (
+    SELECT vh3.video_id,
+           SUM(ta.weight)::float8 AS topic_score
+    FROM video_hashtags vh3
+    JOIN tag_affinity ta ON ta.hashtag_id = vh3.hashtag_id
+    GROUP BY vh3.video_id
 ),
 author_affinity AS (
     SELECT sv.user_id,
@@ -390,16 +405,18 @@ candidates AS (
              WHERE vh.video_id = v.id),
             ARRAY[]::text[]
         )::text[] AS hashtags,
-        COALESCE((
-            SELECT SUM(ta.weight)
-            FROM video_hashtags vh3
-            JOIN tag_affinity ta ON ta.hashtag_id = vh3.hashtag_id
-            WHERE vh3.video_id = v.id
-        ), 0)::float8 AS topic_score,
-        COALESCE(aa.affinity, 0)::float8 AS author_affinity
+        COALESCE(vt.topic_score, 0)::float8 AS topic_score,
+        COALESCE(aa.affinity, 0)::float8 AS author_affinity,
+        CASE
+            WHEN se.completed THEN 0.30
+            WHEN se.video_id IS NOT NULL THEN 0.85
+            ELSE 1.0
+        END::float8 AS seen_penalty
     FROM videos v
     JOIN users u ON u.id = v.user_id
     LEFT JOIN author_affinity aa ON aa.user_id = v.user_id
+    LEFT JOIN video_topic vt ON vt.video_id = v.id
+    LEFT JOIN seen_events se ON se.video_id = v.id
     WHERE v.status = 'READY'
       AND (sqlc.narg('viewer_id')::uuid IS NULL OR v.user_id <> sqlc.narg('viewer_id')::uuid)
       AND u.is_active = TRUE
@@ -438,12 +455,7 @@ SELECT
                 ) & 9223372036854775807)::float8 / 9223372036854775807.0
             )
         )
-        * CASE WHEN EXISTS (
-            SELECT 1 FROM video_view_events se
-            WHERE se.user_id = sqlc.narg('viewer_id')::uuid AND se.video_id = c.id
-              AND se.created_at <= sqlc.arg('as_of')::timestamptz
-              AND se.created_at >= sqlc.arg('as_of')::timestamptz - interval '30 days'
-        ) THEN 0.85 ELSE 1.0 END
+        * c.seen_penalty
     )::float8 AS score
 FROM candidates c
 ORDER BY score DESC, c.id DESC
