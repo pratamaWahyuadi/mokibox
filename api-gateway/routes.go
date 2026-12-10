@@ -42,9 +42,12 @@
 //     HASHTAGS_ENABLED)
 //   - POST /api/videos/upload-intent         (auth)
 //   - POST /api/videos/confirm               (auth)
-//   - GET  /api/videos/:id                   (auth)
+//   - GET  /api/videos/:id                   (auth OPTIONAL:
+//     anonymous public READY only; #120)
 //   - GET  /api/videos/:id/status            (auth)
 //   - GET  /api/videos/:id/playlist.m3u8     (auth+token)
+//   - GET  /v/:id                            (no auth; OG HTML #120)
+//   - GET  /v/:id/thumbnail                  (no auth; stable OG image #120)
 //   - DELETE /api/videos/:id                 (auth, owner only)
 //   - POST /api/videos/:id/like              (auth)
 //   - DELETE /api/videos/:id/like            (auth)
@@ -83,6 +86,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -259,6 +263,20 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for feed: %v", err))
 	}
 
+	// Issue #120: /api/videos/:id became auth-optional and the
+	// public /v/* share surface is anonymous. Reuse the feed
+	// rate/burst configuration but give it a separate bucket so
+	// opening a share link cannot exhaust the home feed quota.
+	detailRateLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(float64(feedPerMin) / 60.0),
+		Burst:         middleware.FeedRateLimitBurstAnon,
+		TTL:           10 * time.Minute,
+		SweepInterval: 5 * time.Minute,
+	}, trustedProxyCIDRs)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for video detail: %v", err))
+	}
+
 	if d.Cfg != nil && d.Cfg.DME2EEEnabled {
 		apiDelivery := e.Group("/api", authenticate)
 		dmHandler, err := handlers.NewDMHandler(d.Queries, d.DB, d.Cfg.DMInboxTTL)
@@ -413,8 +431,10 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	// Phase 6.B: video read endpoints. All three
 	// share the same VideoHandler from video.go.
 	// - /videos/:id               - full VideoObject
-	//                              (auth, visibility
-	//                              rules per LLD)
+	//                              (auth OPTIONAL since #120:
+	//                              anonymous sees public READY
+	//                              videos; per-viewer fields
+	//                              stay false)
 	// - /videos/:id/status        - processing status
 	//                              (owner only)
 	// - /videos/:id/playlist.m3u8 - signed HLS playlist
@@ -422,7 +442,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	//                              token; returns raw
 	//                              application/vnd.apple.mpegurl,
 	//                              NOT the JSON envelope)
-	api.GET("/videos/:id", vh.GetVideoDetail)
+	e.GET("/api/videos/:id", vh.GetVideoDetail, authenticateOptional, detailRateLimit)
 	api.GET("/videos/:id/status", vh.GetVideoStatus)
 	// HLS playlist lives at the SAME path but registered
 	// outside the /api group: the player (hls.js) fetches
@@ -440,6 +460,22 @@ func NewRouter(d RouterDeps) *echo.Echo {
 			Queries:  d.Queries,
 		}),
 		webhookRateLimit)
+
+	// Issue #120: public video share surface. The canonical
+	// share URL is <PUBLIC_WEB_URL>/v/:id (defaults to the API
+	// host). Crawlers get escaped OG/Twitter HTML; humans are
+	// redirected to the SPA by the page when PUBLIC_APP_URL is
+	// set. The thumbnail endpoint exists so the og:image URL is
+	// stable instead of an expiring R2 signature. Both routes
+	// are anonymous and per-IP rate limited; failures are 404
+	// with no metadata.
+	//
+	// HEAD is registered next to GET (#145): link-preview bots,
+	// uptime monitors and CDNs probe with HEAD, and Go's server
+	// drops the body for HEAD automatically.
+	shareMethods := []string{http.MethodGet, http.MethodHead}
+	e.Match(shareMethods, "/v/:id", vh.SharePage, detailRateLimit)
+	e.Match(shareMethods, "/v/:id/thumbnail", vh.ShareThumbnail, detailRateLimit)
 
 	// Phase 8.B: delete video (owner only). The
 	// handler tombstones the row (status=DELETED +

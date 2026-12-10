@@ -67,6 +67,10 @@
     {
       "name": "Chat",
       "description": "Matrix chat (Tuwunel) login without a second sign-in form. Only registered when CHAT_JWT_SECRET is set."
+    },
+    {
+      "name": "Share",
+      "description": "Anonymous Open Graph share surface (/v/:id). Not part of the JSON API envelope."
     }
   ],
   "security": [
@@ -909,8 +913,8 @@
           "Videos"
         ],
         "operationId": "getVideoDetail",
-        "summary": "Full VideoObject for a video.",
-        "description": "Owner: any status. Non-owner: status must be READY, owner active, and — when the owner is private — the viewer must follow them. All failures collapse to 404 (anti-enumeration).",
+        "summary": "Full VideoObject for a video (auth OPTIONAL).",
+        "description": "Auth is OPTIONAL: anonymous callers see READY videos owned by an active, non-private account; liked_by_me/is_owner are false and retry_count is omitted. A valid Bearer token keeps the old rules (owner: any status; non-owner: READY + active owner, and a private owner requires follow). All failures collapse to 404 (anti-enumeration). Anonymous successes carry Cache-Control: public, max-age=60 + Vary: Authorization; authenticated responses are private, no-store.",
         "parameters": [
           {
             "$ref": "#/components/parameters/VideoId"
@@ -933,7 +937,16 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          },
+          {
+            "zitadelOAuth": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -3876,6 +3889,73 @@
           }
         }
       }
+    },
+    "/v/{id}": {
+      "get": {
+        "tags": [
+          "Share"
+        ],
+        "operationId": "getVideoSharePage",
+        "summary": "Crawler-friendly Open Graph HTML for a public video.",
+        "description": "Anonymous. Serves escaped og:*/twitter:* metadata with a canonical link for READY videos owned by an active, non-private account. Private, inactive, non-READY, and unknown ids return 404 without metadata. Humans are handed off to PUBLIC_APP_URL via JavaScript when configured. Cache-Control: public, max-age=60 on success; no-store on 404.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Open Graph HTML page.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Video is missing or not publicly shareable. No metadata is returned."
+          }
+        }
+      }
+    },
+    "/v/{id}/thumbnail": {
+      "get": {
+        "tags": [
+          "Share"
+        ],
+        "operationId": "getVideoShareThumbnail",
+        "summary": "Stable thumbnail for the Open Graph preview.",
+        "description": "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never see an expiring R2 signature. Same visibility rule as /v/:id. Cache-Control: public, max-age=3600 (not immutable) with a strong ETag.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "security": [
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "Thumbnail bytes.",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Video is missing, not publicly shareable, or has no thumbnail."
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4310,7 +4390,8 @@
           },
           "retry_count": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Internal transcode retry counter. Owner-only: omitted for anonymous callers and non-owners."
           },
           "likes_count": {
             "type": "integer",
@@ -4360,6 +4441,11 @@
             "type": "boolean",
             "nullable": true,
             "description": "Per-video owner switch. Present ONLY for the owner (is_owner=true); omitted for anonymous and non-owner callers because it is owner configuration."
+          },
+          "share_url": {
+            "type": "string",
+            "nullable": true,
+            "description": "Canonical public share URL (PUBLIC_WEB_URL/v/<id>). Always present for READY videos owned by a non-private account; null for private-owner or non-READY videos. Never derived from the request Host header."
           }
         },
         "required": [
@@ -4369,7 +4455,6 @@
           "description",
           "duration_seconds",
           "status",
-          "retry_count",
           "likes_count",
           "views_count",
           "comments_count",
@@ -4380,7 +4465,8 @@
           "is_owner",
           "user",
           "hashtags",
-          "can_download"
+          "can_download",
+          "share_url"
         ]
       },
       "UserVideoItem": {

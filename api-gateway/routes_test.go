@@ -189,3 +189,21 @@ func TestLiveRoutesFollowFeatureFlag(t *testing.T) {
 		}
 	}
 }
+
+// TestShareRoutesAcceptGetAndHead pins issue #145: link-preview
+// bots and uptime monitors probe with HEAD, so both share routes
+// must be registered for GET and HEAD.
+func TestShareRoutesAcceptGetAndHead(t *testing.T) {
+	router := newRouteTestRouter(t, false, false)
+	routes := make(map[string]bool)
+	for _, route := range router.Routes() {
+		routes[route.Method+" "+route.Path] = true
+	}
+	for _, path := range []string{"/v/:id", "/v/:id/thumbnail"} {
+		for _, method := range []string{"GET", "HEAD"} {
+			if !routes[method+" "+path] {
+				t.Errorf("route %s %s is not registered", method, path)
+			}
+		}
+	}
+}

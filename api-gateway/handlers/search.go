@@ -205,7 +205,7 @@ func videoObjectFromSearchRow(ctx context.Context, r2 r2ObjectStore, cfg *shared
 		ID:            r.ID,
 		UserID:        r.UserID,
 		Status:        r.Status,
-		RetryCount:    int(r.RetryCount),
+		RetryCount:    ownerRetryCount(isOwner, r.RetryCount),
 		LikesCount:    int(r.LikesCount),
 		ViewsCount:    int(r.ViewsCount),
 		CommentsCount: int(r.CommentsCount),
@@ -230,6 +230,7 @@ func videoObjectFromSearchRow(ctx context.Context, r2 r2ObjectStore, cfg *shared
 	}
 	out.ThumbnailURL = buildThumbnailURL(ctx, r2, cfg, r.ThumbnailKey, r.Status)
 	out.HLSPlaylistURL = buildPlaylistURL(cfg, r.ID, r.Status)
+	out.ShareURL = buildShareURL(cfg, r.ID, r.Status, r.UserIsPrivate)
 	user, err := userSummaryFromRow(ctx, r2, cfg, r.UserDisplayName, r.UserAvatarUrl, r.UserAvatarKey, r.UserID2, r.UserUsername, r.UserIsPrivate)
 	if err != nil {
 		return VideoObject{}, err
