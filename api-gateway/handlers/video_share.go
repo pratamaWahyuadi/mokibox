@@ -271,6 +271,7 @@ func shareNotFound(c echo.Context) error {
 // broken" without leaking private-video metadata.
 func shareServiceUnavailable(c echo.Context) error {
 	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+	c.Response().Header().Set("Retry-After", "30")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.String(http.StatusServiceUnavailable, "Service Unavailable")
 }

@@ -376,6 +376,9 @@ func TestSharePage_DBErrorReturns503NoMetadata(t *testing.T) {
 	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "no-store" {
 		t.Errorf("503 cache-control = %q", cc)
 	}
+	if ra := rec.Header().Get("Retry-After"); ra != "30" {
+		t.Errorf("503 retry-after = %q, want 30", ra)
+	}
 }
 
 func TestShareThumbnail_StreamsStableImage(t *testing.T) {
