@@ -1057,4 +1057,5 @@ akun privat tidak muncul untuk anonim.
 - Endpoint baru: `GET /api/feed/for-you` (auth opsional, cursor offset+seed). `POST /api/videos/:id/view` menerima optional `{watch_time_ms,completed}`.
 - `/api/feed/home` tetap kronologis. Tanpa Redis/ML/service baru; ranking request-time dari tabel existing + `video_view_events`.
 - Retensi: query hanya membaca 30 hari terakhir, tetapi baris lama belum di-purge. Tindak lanjut: https://github.com/pratamaWahyuadi/mokibox/issues/137 (purge `video_view_events` > 30 hari).
+- Performa: benchmark 50k video READY (90 hari) memberi median ~950 ms, di atas NFR feed p95 < 500 ms. Tindak lanjut: https://github.com/pratamaWahyuadi/mokibox/issues/138 (optimasi skor + agregasi `video_topic`).
 - Deviasi dari roadmap: tidak ada batch `POST /api/videos/views`, tidak ada `completion_count`, `views_count` tidak dipakai di popularity.
