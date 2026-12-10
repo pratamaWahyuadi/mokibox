@@ -726,16 +726,34 @@ candidates AS (
         )::text[] AS hashtags,
         COALESCE(vt.topic_score, 0)::float8 AS topic_score,
         COALESCE(aa.affinity, 0)::float8 AS author_affinity,
+        -- Per-candidate EXISTS (index idx_video_view_events_user_video)
+        -- instead of LEFT JOIN seen_events. With pgx prepared
+        -- statements, Postgres switches to a generic plan after
+        -- five executions; probing a materialized 30-day CTE per
+        -- candidate made that generic plan ~16x slower (4.6s at
+        -- 60k videos). The indexed EXISTS stays flat.
         CASE
-            WHEN se.completed THEN 0.30
-            WHEN se.video_id IS NOT NULL THEN 0.85
+            WHEN EXISTS (
+                SELECT 1 FROM video_view_events se
+                WHERE se.user_id = $6::uuid
+                  AND se.video_id = v.id
+                  AND se.completed
+                  AND se.created_at <= $1::timestamptz
+                  AND se.created_at >= $1::timestamptz - interval '30 days'
+            ) THEN 0.30
+            WHEN EXISTS (
+                SELECT 1 FROM video_view_events se
+                WHERE se.user_id = $6::uuid
+                  AND se.video_id = v.id
+                  AND se.created_at <= $1::timestamptz
+                  AND se.created_at >= $1::timestamptz - interval '30 days'
+            ) THEN 0.85
             ELSE 1.0
         END::float8 AS seen_penalty
     FROM videos v
     JOIN users u ON u.id = v.user_id
     LEFT JOIN author_affinity aa ON aa.user_id = v.user_id
     LEFT JOIN video_topic vt ON vt.video_id = v.id
-    LEFT JOIN seen_events se ON se.video_id = v.id
     WHERE v.status = 'READY'
       AND ($6::uuid IS NULL OR v.user_id <> $6::uuid)
       AND u.is_active = TRUE
