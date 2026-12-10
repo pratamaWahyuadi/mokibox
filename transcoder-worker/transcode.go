@@ -582,9 +582,6 @@ func buildVariantArgs(sourcePath, indexPath, segmentPattern string, v struct {
 	}
 }
 
-// buildThumbnailArgs assembles the ffmpeg argv for the
-// single-frame JPEG thumbnail (frame at 00:00:01, width
-// scaled to 480).
 // buildDownloadArgs assembles the ffmpeg argv that remuxes
 // the 720p HLS variant into a faststart MP4. No re-encode:
 // the variant is already H.264/AAC, so -c copy keeps the
