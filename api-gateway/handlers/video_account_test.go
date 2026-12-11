@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -831,8 +832,10 @@ func TestDeleteMe_HappyPathCascadeAndEnqueue(t *testing.T) {
 		t.Errorf("cleanup keys = %+v, want 1 batch with 5 keys", enq.cleanupObjectsKeys)
 	}
 	// Marketplace image keys are recorded atomically in the outbox instead.
-	if len(tx.marketplaceOutbox) != 1 || len(tx.marketplaceOutbox[0]) != 1 ||
-		tx.marketplaceOutbox[0][0] != "marketplace/listings/1/photo.webp" {
+	// plus one downloads/ key per video (#140).
+	if len(tx.marketplaceOutbox) != 1 || len(tx.marketplaceOutbox[0]) < 2 ||
+		tx.marketplaceOutbox[0][0] != "marketplace/listings/1/photo.webp" ||
+		!strings.HasPrefix(tx.marketplaceOutbox[0][1], "downloads/") {
 		t.Errorf("marketplace outbox = %+v", tx.marketplaceOutbox)
 	}
 	user := viewerUser()
@@ -1018,3 +1021,23 @@ var (
 	_ videoTxStore   = (*stubVideoTx)(nil)
 	_ accountTxStore = (*stubAccountTx)(nil)
 )
+
+// Regression: the outbox table rejects an empty array, so a user
+// with no videos and no listings must not insert a row at all.
+func TestDeleteUserData_NothingToCleanSkipsOutbox(t *testing.T) {
+	tx := &stubAccountTx{
+		listVideoKeys: func(context.Context, uuid.UUID) ([]db.ListVideoKeysByUserRow, error) {
+			return nil, nil
+		},
+	}
+	runner := &stubAccountRunner{tx: tx}
+	if err := deleteUserData(context.Background(), runner, &stubEnqueuer{}, uuid.New()); err != nil {
+		t.Fatalf("deleteUserData: %v", err)
+	}
+	if len(tx.marketplaceOutbox) != 0 {
+		t.Errorf("outbox rows = %+v, want none", tx.marketplaceOutbox)
+	}
+	if !runner.committed {
+		t.Error("delete must commit")
+	}
+}
