@@ -377,7 +377,10 @@ video_topic AS (
 ),
 author_affinity AS (
     SELECT sv.user_id,
-           (1 - exp(-SUM(ss.signal) / 5.0))::float8 AS affinity
+           -- LEAST: Postgres raises "value out of range: underflow" for
+           -- exp() of a very large negative sum (#141); 1-exp(-20) is
+           -- already 1, so the cap does not change ranking.
+           (1 - exp(-LEAST(SUM(ss.signal), 100) / 5.0))::float8 AS affinity
     FROM source_signal ss
     JOIN videos sv ON sv.id = ss.video_id
     GROUP BY sv.user_id
@@ -483,8 +486,20 @@ LIMIT sqlc.arg('page_limit') OFFSET sqlc.arg('page_offset');
 -- FYP signal capture. Called by POST /api/videos/:id/view
 -- AFTER IncrementViews succeeds. watch_time_ms is clamped
 -- by the handler; the table CHECK is the backstop.
+-- Dedupe (#142): skip when the last 30 minutes already hold an
+-- event for this pair that says as much (any event for a partial
+-- view, a completed one for a completed view). Rows stay
+-- append-only, so the cursor's as_of semantics are unchanged.
 INSERT INTO video_view_events (user_id, video_id, watch_time_ms, completed)
-VALUES ($1, $2, $3, $4);
+SELECT sqlc.arg('user_id')::uuid, sqlc.arg('video_id')::uuid,
+       sqlc.arg('watch_time_ms')::int, sqlc.arg('completed')::boolean
+WHERE NOT EXISTS (
+    SELECT 1 FROM video_view_events e
+    WHERE e.user_id = sqlc.arg('user_id')::uuid
+      AND e.video_id = sqlc.arg('video_id')::uuid
+      AND e.created_at > NOW() - INTERVAL '30 minutes'
+      AND (e.completed OR NOT sqlc.arg('completed')::boolean)
+);
 
 -- name: DeleteVideoViewEventsByUser :exec
 -- Called by DeleteUserData. User row is tombstoned (not hard-deleted),

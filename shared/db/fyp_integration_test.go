@@ -158,3 +158,79 @@ func assertDisjoint(t *testing.T, a, b []db.ListForYouFeedVideosRow) {
 		}
 	}
 }
+
+// #141: a very large author signal must not underflow exp().
+// #142: repeated identical views must not pile up rows.
+func TestForYouSignalLimits(t *testing.T) {
+	dsn := os.Getenv("FYP_INTEGRATION_DSN")
+	if dsn == "" {
+		t.Skip("FYP_INTEGRATION_DSN not set")
+	}
+	ctx := context.Background()
+	sqlDB, err := shared.NewSQLDB(ctx, dsn, 4, 1)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = sqlDB.Close() }()
+
+	viewer, asOf := seedForyouFixture(t, ctx, sqlDB)
+	q := db.New(sqlDB)
+	var videoID, owner uuid.UUID
+	if err := sqlDB.QueryRowContext(ctx,
+		`SELECT id, user_id FROM videos WHERE title = 'CI video' ORDER BY created_at DESC LIMIT 1`,
+	).Scan(&videoID, &owner); err != nil {
+		t.Fatalf("pick video: %v", err)
+	}
+
+	count := func() (n int) {
+		t.Helper()
+		if err := sqlDB.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM video_view_events WHERE user_id = $1 AND video_id = $2`,
+			viewer, videoID).Scan(&n); err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+	record := func(completed bool) {
+		t.Helper()
+		if err := q.InsertVideoViewEvent(ctx, db.InsertVideoViewEventParams{
+			UserID: viewer, VideoID: videoID, WatchTimeMs: 1000, Completed: completed,
+		}); err != nil {
+			t.Fatalf("insert event: %v", err)
+		}
+	}
+	for i := 0; i < 40; i++ {
+		record(false)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("rows after 40 partial views = %d, want 1", n)
+	}
+	for i := 0; i < 5; i++ {
+		record(true)
+		record(false)
+	}
+	if n := count(); n != 2 {
+		t.Fatalf("rows after completing = %d, want 2", n)
+	}
+
+	// 1300 liked + completed videos of one author: signal 3900.
+	for _, query := range []string{
+		`INSERT INTO videos (user_id, title, r2_key, status, created_at)
+		 SELECT $1, 'CI bulk', 'raw/bulk-' || gen_random_uuid(), 'READY', $3::timestamptz - interval '1 day'
+		 FROM generate_series(1, 1300) WHERE $2::uuid IS NOT NULL`,
+		`INSERT INTO likes (user_id, video_id, created_at)
+		 SELECT $2, id, $3::timestamptz - interval '1 hour' FROM videos WHERE user_id = $1 AND title = 'CI bulk'`,
+		`INSERT INTO video_view_events (user_id, video_id, completed, created_at)
+		 SELECT $2, id, TRUE, $3::timestamptz - interval '1 hour' FROM videos WHERE user_id = $1 AND title = 'CI bulk'`,
+	} {
+		if _, err := sqlDB.ExecContext(ctx, query, owner, viewer, asOf); err != nil {
+			t.Fatalf("bulk seed: %v", err)
+		}
+	}
+	if _, err := q.ListForYouFeedVideos(ctx, db.ListForYouFeedVideosParams{
+		AsOf: asOf, SeedKey: "ci", Seed: 1, PageLimit: 10,
+		ViewerID: uuid.NullUUID{UUID: viewer, Valid: true},
+	}); err != nil {
+		t.Fatalf("feed with huge author signal: %v", err)
+	}
+}

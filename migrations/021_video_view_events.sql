@@ -9,9 +9,10 @@
 -- can personalise the feed without Redis, a worker, or a
 -- precomputed affinity table.
 --
--- Size control: the API writes one row per view. There is no
--- per-user dedup at write time (FR-FEED-05); the ranking
--- query collapses multiple rows per (user, video) itself.
+-- Size control: the API skips repeat events for the same
+-- (user, video) within 30 minutes (#142), except the first
+-- "completed" one. The ranking query still collapses multiple
+-- rows per (user, video) itself.
 -- A retention job can trim old rows later without changing
 -- the read contract.
 --

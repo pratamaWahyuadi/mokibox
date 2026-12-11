@@ -490,7 +490,15 @@ func (q *Queries) InsertVideo(ctx context.Context, arg InsertVideoParams) (Video
 
 const insertVideoViewEvent = `-- name: InsertVideoViewEvent :exec
 INSERT INTO video_view_events (user_id, video_id, watch_time_ms, completed)
-VALUES ($1, $2, $3, $4)
+SELECT $1::uuid, $2::uuid,
+       $3::int, $4::boolean
+WHERE NOT EXISTS (
+    SELECT 1 FROM video_view_events e
+    WHERE e.user_id = $1::uuid
+      AND e.video_id = $2::uuid
+      AND e.created_at > NOW() - INTERVAL '30 minutes'
+      AND (e.completed OR NOT $4::boolean)
+)
 `
 
 type InsertVideoViewEventParams struct {
@@ -503,6 +511,10 @@ type InsertVideoViewEventParams struct {
 // FYP signal capture. Called by POST /api/videos/:id/view
 // AFTER IncrementViews succeeds. watch_time_ms is clamped
 // by the handler; the table CHECK is the backstop.
+// Dedupe (#142): skip when the last 30 minutes already hold an
+// event for this pair that says as much (any event for a partial
+// view, a completed one for a completed view). Rows stay
+// append-only, so the cursor's as_of semantics are unchanged.
 func (q *Queries) InsertVideoViewEvent(ctx context.Context, arg InsertVideoViewEventParams) error {
 	_, err := q.db.ExecContext(ctx, insertVideoViewEvent,
 		arg.UserID,
@@ -696,7 +708,10 @@ video_topic AS (
 ),
 author_affinity AS (
     SELECT sv.user_id,
-           (1 - exp(-SUM(ss.signal) / 5.0))::float8 AS affinity
+           -- LEAST: Postgres raises "value out of range: underflow" for
+           -- exp() of a very large negative sum (#141); 1-exp(-20) is
+           -- already 1, so the cap does not change ranking.
+           (1 - exp(-LEAST(SUM(ss.signal), 100) / 5.0))::float8 AS affinity
     FROM source_signal ss
     JOIN videos sv ON sv.id = ss.video_id
     GROUP BY sv.user_id
