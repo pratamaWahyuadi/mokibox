@@ -379,8 +379,21 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		if err := qtx.DeleteMarketplaceListingsBySeller(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace listings: %v", err))
 		}
-		if err := qtx.InsertMarketplaceCleanupOutbox(ctx, marketplaceKeys); err != nil {
-			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("record Marketplace image cleanup: %v", err))
+		// Durable cleanup: written in this tx and dispatched by the
+		// api-gateway janitor, so a crash or Redis outage after commit
+		// cannot orphan these objects. downloads/ is video-scoped, which
+		// the per-user reconciler cannot sweep (#140); every video is
+		// listed, including ones whose download_key was never persisted.
+		outboxKeys := append([]string{}, marketplaceKeys...)
+		for _, r := range rows {
+			outboxKeys = append(outboxKeys, fmt.Sprintf("downloads/%s/video.mp4", r.ID))
+		}
+		// The table rejects an empty array, and that error would abort
+		// the whole account deletion.
+		if len(outboxKeys) > 0 {
+			if err := qtx.InsertMarketplaceCleanupOutbox(ctx, outboxKeys); err != nil {
+				return shared.Wrap(shared.ErrInternal, fmt.Sprintf("record durable R2 cleanup: %v", err))
+			}
 		}
 
 		// Step 10: tombstone. Username placeholder is
