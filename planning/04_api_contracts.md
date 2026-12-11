@@ -832,7 +832,7 @@ Error: `400` (UUID invalid), `401` (token invalid), `404`, `500`.
 Halaman **Open Graph** publik untuk pratinjau tautan (issue #120). Bukan endpoint JSON; mengembalikan HTML ringan dari gateway.
 
 - Anonymous. Hanya video `READY` milik akun aktif non-privat; selain itu `404` tanpa metadata (judul tidak bocor).
-- Memuat `og:title`, `og:description`, `og:image`, `og:type=video.other`, `og:url` kanonik, `twitter:card=summary_large_image`, dan `<link rel="canonical">`.
+- Memuat `og:title`, `og:description`, `og:image`, `og:type=video.other`, `og:url` kanonik, `twitter:card=summary_large_image`, dan `<link rel="canonical">`. `og:image:width`/`og:image:height` dibaca dari header JPEG thumbnail; dilewati bila gagal dibaca.
 - Semua teks user di-escape HTML (anti-XSS).
 - `og:image` menunjuk ke `GET /v/:id/thumbnail` (URL stabil, bukan presigned R2).
 - Jika `PUBLIC_APP_URL` di-set, manusia diarahkan ke SPA (`PUBLIC_APP_URL/v/:id`) lewat JavaScript; crawler tetap mendapat metadata karena tidak menjalankan JS.

@@ -9,6 +9,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -608,5 +610,45 @@ func TestShare_HeadMirrorsGetWithoutBody(t *testing.T) {
 				t.Errorf("%s: header %s differs: GET=%q HEAD=%q", path, h, get.Header.Get(h), head.Header.Get(h))
 			}
 		}
+	}
+}
+
+// #146: dimensions come from the stored thumbnail; an unreadable
+// image omits the tags without failing the page.
+func TestSharePage_OGImageDimensions(t *testing.T) {
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 48, 85)), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		thumb []byte
+		want  bool
+	}{
+		{"jpeg", jpg.Bytes(), true},
+		{"corrupt", []byte("not an image"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &stubUserStore{
+				getVideoDetail: func(context.Context, db.GetVideoDetailParams) (db.GetVideoDetailRow, error) {
+					return shareDetailRow("READY", false), nil
+				},
+				getUserByID: func(context.Context, uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+			}
+			vh := newVideoHandlerForTest(store, &stubVideoTxRunner{}, newShareR2(tc.thumb), &stubEnqueuer{}, testShareCfg)
+			e := echo.New()
+			e.GET("/v/:id", vh.SharePage)
+
+			rec := anonymousRequest(e, http.MethodGet, "/v/"+testVideoID.String(), nil)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d", rec.Code)
+			}
+			body := rec.Body.String()
+			got := strings.Contains(body, `property="og:image:width" content="48"`) &&
+				strings.Contains(body, `property="og:image:height" content="85"`)
+			if got != tc.want {
+				t.Errorf("dimension tags present = %v, want %v\n%s", got, tc.want, body)
+			}
+		})
 	}
 }
