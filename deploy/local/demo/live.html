@@ -11,6 +11,18 @@
  .pill{padding:.15rem .5rem;border-radius:6px;background:#1f6f43} .off{background:#5a3232}
  a{color:#4dd0e1} label{font-size:.85rem;color:#8fa3b3}
  .err{color:#ff9f9f} button:disabled{opacity:.55;cursor:not-allowed}
+ .chat{background:#182430;border-radius:10px;padding:.7rem;margin-top:.8rem}
+ .chat-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem;flex-wrap:wrap}
+ .chat-state{font-size:.85rem;color:#8fa3b3}
+ .chat-list{max-height:340px;overflow:auto;margin:.6rem 0;padding-right:.2rem}
+ .chat-msg{padding:.25rem 0;border-bottom:1px solid #22323f;font-size:.92rem;line-height:1.35;overflow-wrap:anywhere}
+ .chat-msg .who{color:#7ee0ea;font-weight:600;margin-right:.35rem}
+ .chat-msg .role{font-size:.7rem;color:#8fa3b3;margin-left:.35rem}
+ .chat-msg .del{background:transparent;color:#ff9f9f;padding:0 .2rem;margin:0 0 0 .3rem;font-size:.75rem}
+ .chat-msg.deleted{opacity:.65;font-style:italic;color:#8fa3b3}
+ .chat-compose{display:flex;gap:.5rem;flex-wrap:wrap}
+ .chat-compose input{flex:1;min-width:180px;background:#0f1720;border:1px solid #33454f;color:#e6edf3;border-radius:8px;padding:.55rem}
+ .chat-presence{font-size:.8rem;color:#8fa3b3}
 </style></head>
 <body>
  <h1>📡 Live Streaming</h1>
@@ -37,6 +49,21 @@
    <button class="stop" onclick="stopStream()">⛔ Stop Stream Ini</button>
   </div>
  </div>
+ <h3>Live Chat</h3>
+ <div class="chat">
+  <div class="chat-head">
+   <div><span id="chatState" class="chat-state">Pilih stream untuk membuka chat.</span>
+     <span id="chatPresence" class="chat-presence"></span></div>
+   <div id="chatMod"></div>
+  </div>
+  <div id="chatMessages" class="chat-list"></div>
+  <div class="chat-compose">
+   <input id="chatInput" maxlength="500" placeholder="Tulis pesan (login untuk kirim)…" onkeydown="if(event.key==='Enter'){event.preventDefault();sendChat();}">
+   <button id="chatSend" onclick="sendChat()">Kirim</button>
+   <button id="chatLogin" class="gray" onclick="login()" style="display:none">Login untuk kirim</button>
+  </div>
+  <div class="chat-state" style="margin-top:.4rem">Pesan lama bisa dihapus host/moderator. Penonton anonim hanya bisa membaca.</div>
+ </div>
  <h3>4 · Replay / VOD</h3>
  <p style="font-size:.85rem;color:#8fa3b3">Setelah stream distop, tunggu 1–3 detik lalu klik Putar Replay. Ini memutar rekaman MP4, bukan HLS live (HLS live memang dimatikan setelah stop).</p>
  <button class="gray" onclick="playReplay()">▶ Putar Replay Stream Ini</button>
@@ -46,9 +73,21 @@
  <div id="list"></div>
  <pre id="log"></pre>
  <script src="/demo/auth.js"></script>
+ <script src="/demo/centrifuge.min.js"></script>
  <script src="/demo/hls.min.js"></script>
  <script>
   let stream=null, pc=null, camStream=null, hls=null, whepPC=null, hlsRetries=0, synthRAF=null, publishSeq=0, stopping=false, creating=false, streamsByID={};
+  let chatClient=null, chatInfo=null, chatSeq=0, chatEventSeq=0, chatPresenceTimer=null, chatMessages=new Map(), chatDeleted=new Set();
+
+  function newClientMsgID(){
+    if(crypto.randomUUID) return crypto.randomUUID();
+    const b=crypto.getRandomValues(new Uint8Array(16));
+    b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128;
+    const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+    return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+  }
+  // Stable per page so a guest token refresh keeps the same subject.
+  const chatGuestID = newClientMsgID();
   const LIVE="https://live.mokibox.my.id";
   function log(x){ el('log').textContent = (typeof x==='string'?x:JSON.stringify(x,null,1)) + "\n" + el('log').textContent; }
   function setWatch(on){ const w=el('watchinfo'); w.textContent=on?'🔴 TAYANG':'belum tayang'; w.className='pill '+(on?'':'off'); }
@@ -69,6 +108,7 @@
         '<label>WHIP URL (browser):</label><pre>'+esc(LIVE+'/'+stream.path+'/whip?token='+stream.publish_token)+'</pre>';
       log('Stream dibuat: '+stream.path);
       await loadStreams();
+      await connectChat();
     }catch(e){
       log('Gagal membuat stream: '+e.message);
     }finally{
@@ -250,6 +290,7 @@
       if(stream && stream.id===id){
         stream.status='ended'; stream.ended_at=r.data.ended_at;
         setWatch(false); stopPublish(); stopWHEP();
+        markChatStreamEnded();
         await loadStreams();
         await playReplay();
       }
@@ -292,12 +333,12 @@
     el('publish').innerHTML='<p class="muted">Stream terpilih: <code>'+esc(s.path)+'</code> ('+esc(s.status)+')</p>';
     if(s.status==='ended'){ setWatch(false); await playReplay(s); }
     else { setWatch(false); watchHLS(); }
+    await connectChat();
   }
 
   async function loadStreams(){
-    if(!token())return;
     try{
-      const r = await api('/api/live/streams?include_ended=true&limit=20');
+      const r = await apiOptional('/api/live/streams?include_ended=true&limit=20');
       streamsByID={};
       r.data.streams.forEach(s=>{streamsByID[s.id]=s;});
       const rows = r.data.streams.map(s=>
@@ -312,6 +353,311 @@
     }
   }
 
-  (async()=>{ if(token()){ try{const me=await api('/api/users/me');el('who').textContent=me.data.username;}catch(e){} loadStreams(); } })();
+  // ---------------------------------------------------------------------
+  // Live chat (Centrifugo server-side subscription)
+  //
+  // The backend mints a connection token that already contains this stream's
+  // channel in the `channels` claim. The browser never calls newSubscription:
+  // it listens for `publication` / `subscribed` events on the client. After a
+  // reconnect the last 50 messages are fetched again so deletes that happened
+  // while offline are applied as tombstones.
+  // ---------------------------------------------------------------------
+  function chatMessageText(m){
+    return String(m && m.body != null ? m.body : "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])).replace(/\n/g,"<br>");
+  }
+
+  function renderChat(){
+    const list = el('chatMessages');
+    if(!list) return;
+    const rows = [...chatMessages.values()].sort((a,b)=>Number(a.id)-Number(b.id));
+    if(!rows.length){
+      list.innerHTML = '<div class="chat-state">Belum ada pesan. Jadilah yang pertama!</div>';
+      return;
+    }
+    list.innerHTML = rows.map(m=>{
+      if(m.deleted){
+        return '<div class="chat-msg deleted">Pesan #'+Number(m.id)+' dihapus.</div>';
+      }
+      const author = m.author || {};
+      const role = author.role && author.role !== 'viewer' ? '<span class="role">'+esc(author.role)+'</span>' : '';
+      const del = chatInfo && chatInfo.data && chatInfo.data.can_moderate
+        ? '<button class="del" onclick="deleteChatMessage('+Number(m.id)+')">hapus</button>' : '';
+      return '<div class="chat-msg" data-id="'+Number(m.id)+'">'+
+        '<span class="who">'+esc(author.name || author.username || 'Anonim')+'</span>'+role+
+        '<span>'+chatMessageText(m)+'</span>'+del+'</div>';
+    }).join('');
+    list.scrollTop = list.scrollHeight;
+  }
+
+  function upsertChatMessage(m){
+    if(!m || m.id == null) return;
+    const id = Number(m.id);
+    if(m.deleted){
+      chatDeleted.add(id);
+      chatMessages.set(id, {id, deleted:true});
+      return;
+    }
+    // A stale `message` publication can arrive after the delete; never
+    // resurrect a message that this session already saw deleted.
+    if(chatDeleted.has(id)) return;
+    chatMessages.set(id, m);
+  }
+
+  function updateChatControls(){
+    const d = chatInfo && chatInfo.data;
+    const loggedIn = !!token();
+    const canSend = !!(d && d.can_send && loggedIn);
+    const input = el('chatInput'), send = el('chatSend'), loginBtn = el('chatLogin');
+    if(!input || !send || !loginBtn) return;
+    input.disabled = !canSend;
+    send.disabled = !canSend;
+    loginBtn.style.display = d && !loggedIn ? 'inline-block' : 'none';
+    let placeholder = 'Pilih stream untuk membuka chat.';
+    if(d){
+      if(d.stream_status === 'ended') placeholder = 'Stream berakhir — chat hanya bisa dibaca.';
+      else if(!loggedIn) placeholder = 'Login untuk mengirim pesan…';
+      else if(d.send_blocked_reason === 'banned') placeholder = 'Anda dibanned dari chat ini.';
+      else placeholder = 'Tulis pesan…';
+    }
+    input.placeholder = placeholder;
+    if(d){
+      const me = d.me ? (d.me.name || d.me.username) : 'Tamu';
+      el('chatState').textContent = me + (d.read_only ? ' · hanya baca' : ' · bisa mengirim');
+      el('chatMod').innerHTML = d.can_moderate ? '<button class="gray" onclick="banChatUser()">Ban user…</button>' : '';
+    }
+  }
+
+  function markChatStreamEnded(){
+    if(chatInfo && chatInfo.data){
+      chatInfo.data.stream_status = 'ended';
+      chatInfo.data.read_only = true;
+      chatInfo.data.can_send = false;
+      chatInfo.data.send_blocked_reason = 'stream_ended';
+    }
+    updateChatControls();
+  }
+
+  function disconnectChat(){
+    chatSeq++;
+    if(chatPresenceTimer){ clearInterval(chatPresenceTimer); chatPresenceTimer = null; }
+    if(chatClient){ try{ chatClient.disconnect(); }catch(e){} chatClient = null; }
+    if(el('chatPresence')) el('chatPresence').textContent = '';
+  }
+
+  async function loadChatHistory(){
+    if(!stream) return;
+    const seq = chatSeq, streamId = stream.id;
+    const eventMark = chatEventSeq;
+    try{
+      const r = await apiOptional('/api/live/streams/'+streamId+'/chat/messages?limit=50');
+      if(seq !== chatSeq || !stream || stream.id !== streamId) return;
+      if(eventMark === chatEventSeq){
+        chatMessages.clear();
+        (r.data.messages || []).forEach(upsertChatMessage);
+      }else{
+        // A realtime push arrived while the request was in flight. Merge the
+        // snapshot instead of clearing it: tombstones always win, live rows
+        // only fill gaps (a delete published after the SQL snapshot must not
+        // be resurrected by an older history row).
+        (r.data.messages || []).forEach(m=>{
+          if(!m) return;
+          const id=Number(m.id);
+          if(m.deleted){
+            chatDeleted.add(id);
+            chatMessages.set(id, {id, deleted:true});
+          }else if(!chatDeleted.has(id) && !chatMessages.has(id)){
+            chatMessages.set(id, m);
+          }
+        });
+      }
+      renderChat();
+    }catch(e){
+      if(seq === chatSeq) log('Muat chat gagal: '+e.message);
+    }
+  }
+
+  async function refreshChatPresence(){
+    if(!stream) return;
+    const seq = chatSeq, streamId = stream.id;
+    try{
+      const r = await apiOptional('/api/live/streams/'+streamId+'/chat/presence');
+      if(seq !== chatSeq) return;
+      const d = r.data || {};
+      el('chatPresence').textContent = '· ' + Number(d.online_users||0) + ' online (' + Number(d.online_clients||0) + ' koneksi)';
+    }catch(e){ /* presence is best-effort */ }
+  }
+
+  function handleChatEvent(data){
+    if(!data || !data.type) return;
+    if(data.type === 'message' && data.message){
+      chatEventSeq++;
+      upsertChatMessage(data.message);
+      renderChat();
+      return;
+    }
+    if(data.type === 'message_deleted'){
+      chatEventSeq++;
+      const id = Number(data.message_id);
+      chatDeleted.add(id);
+      const existing = chatMessages.get(id);
+      if(existing){ existing.deleted = true; existing.body = ''; }
+      else chatMessages.set(id, {id, deleted:true});
+      renderChat();
+      return;
+    }
+    if(data.type === 'stream_ended'){
+      markChatStreamEnded();
+    }
+  }
+
+  async function connectChat(){
+    disconnectChat();
+    chatMessages.clear();
+    chatDeleted.clear();
+    renderChat();
+    el('chatPresence').textContent = '';
+    if(!stream){
+      el('chatState').textContent = 'Pilih stream untuk membuka chat.';
+      updateChatControls();
+      return;
+    }
+    if(typeof Centrifuge === 'undefined'){
+      el('chatState').textContent = 'Library chat belum termuat.';
+      return;
+    }
+    const seq = chatSeq, streamId = stream.id;
+    el('chatState').textContent = 'Menghubungkan chat…';
+    let info;
+    try{
+      const r = await apiOptional('/api/live/streams/'+streamId+'/chat/token?guest_id='+chatGuestID);
+      info = r.data;
+    }catch(e){
+      if(seq !== chatSeq) return;
+      chatInfo = null;
+      el('chatState').textContent = e.status === 404 ? 'Chat tidak aktif untuk stream ini.' : 'Chat tidak tersedia: '+e.message;
+      updateChatControls();
+      return;
+    }
+    if(seq !== chatSeq) return;
+    chatInfo = {data: info};
+    updateChatControls();
+    await loadChatHistory();
+    if(seq !== chatSeq) return;
+
+    const client = new Centrifuge(info.ws_url, {
+      token: info.token,
+      getToken: async () => {
+        const r = await apiOptional('/api/live/streams/'+streamId+'/chat/token?guest_id='+chatGuestID);
+        if(!stream || stream.id !== streamId) throw new Error('stream changed');
+        chatInfo = {data: r.data};
+        updateChatControls();
+        return r.data.token;
+      },
+    });
+    chatClient = client;
+
+    client.on('connected', async () => {
+      if(seq !== chatSeq) return;
+      // Refetch after the socket is live so a message published between the
+      // REST history call and the subscription is not missed. Duplicates are
+      // de-duplicated by message id.
+      await loadChatHistory();
+      if(seq !== chatSeq) return;
+      const d = chatInfo && chatInfo.data;
+      if(d) el('chatState').textContent = (d.me ? (d.me.name || d.me.username) : 'Tamu') + (d.read_only ? ' · hanya baca' : '');
+    });
+    client.on('subscribed', (ctx) => {
+      if(seq !== chatSeq) return;
+      if(ctx && ctx.channel) log('Chat terhubung ke '+ctx.channel);
+    });
+    client.on('publication', (ctx) => {
+      if(seq !== chatSeq) return;
+      handleChatEvent(ctx && ctx.data);
+    });
+    client.on('disconnected', () => {
+      if(seq !== chatSeq) return;
+      el('chatState').textContent = 'Chat terputus — mencoba menyambung ulang…';
+    });
+    client.on('error', (ctx) => {
+      if(seq !== chatSeq) return;
+      log('Chat error: '+(ctx && ctx.error ? ctx.error.message : 'tidak diketahui'));
+    });
+    client.connect();
+
+    if(chatPresenceTimer) clearInterval(chatPresenceTimer);
+    refreshChatPresence();
+    chatPresenceTimer = setInterval(refreshChatPresence, 10000);
+  }
+
+  async function sendChat(){
+    if(!stream){ alert('Pilih stream dulu.'); return; }
+    if(!token()){ login(); return; }
+    const input = el('chatInput');
+    const body = input.value.trim();
+    if(!body) return;
+    if(body.length > 500){ alert('Pesan maksimal 500 karakter.'); return; }
+    const clientMsgId = newClientMsgID();
+    const button = el('chatSend');
+    button.disabled = true;
+    try{
+      for(let attempt=0; attempt<2; attempt++){
+        try{
+          const r = await api('/api/live/streams/'+stream.id+'/chat/messages', {
+            method:'POST', json:{client_msg_id: clientMsgId, body},
+          });
+          input.value = '';
+          upsertChatMessage(r.data.message);
+          renderChat();
+          return;
+        }catch(e){
+          // The row is stored before publish; a publish failure is retried
+          // with the same client_msg_id so the server can publish the
+          // already-inserted message instead of duplicating it.
+          if(e.code === 'LIVE_CHAT_PUBLISH_FAILED' && attempt === 0){
+            await new Promise(res=>setTimeout(res,700));
+            continue;
+          }
+          if(e.code === 'LIVE_CHAT_STREAM_ENDED') markChatStreamEnded();
+          log('Kirim chat gagal: '+e.message);
+          return;
+        }
+      }
+    } finally {
+      button.disabled = false;
+      updateChatControls();
+    }
+  }
+
+  async function deleteChatMessage(id){
+    if(!stream) return;
+    if(!confirm('Hapus pesan #'+id+'?')) return;
+    try{
+      await api('/api/live/streams/'+stream.id+'/chat/messages/'+id, {method:'DELETE'});
+      handleChatEvent({type:'message_deleted', message_id:id});
+    }catch(e){
+      // 503 means the delete committed but the fan-out failed; reflect it.
+      if(e.code === 'LIVE_CHAT_PUBLISH_FAILED') handleChatEvent({type:'message_deleted', message_id:id});
+      else log('Hapus chat gagal: '+e.message);
+    }
+  }
+
+  async function banChatUser(){
+    if(!stream) return;
+    const userId = prompt('User ID (UUID) yang mau dibanned:');
+    if(!userId) return;
+    const reason = prompt('Alasan (opsional):') || '';
+    try{
+      const r = await api('/api/live/streams/'+stream.id+'/chat/bans', {
+        method:'POST', json:{user_id:userId.trim(), reason:reason.trim().slice(0,200)},
+      });
+      log('Ban tersimpan: '+(r.data.ban ? (r.data.ban.name || r.data.ban.username || r.data.ban.user_id) : userId));
+    }catch(e){
+      log('Ban gagal: '+e.message);
+    }
+  }
+
+  window.addEventListener('beforeunload', disconnectChat);
+
+  (async()=>{ if(token()){ try{const me=await api('/api/users/me');el('who').textContent=me.data.username;}catch(e){} } loadStreams(); })();
  </script>
 </body></html>
