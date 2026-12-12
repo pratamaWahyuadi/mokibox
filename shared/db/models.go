@@ -100,6 +100,30 @@ type Like struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type LiveChatBan struct {
+	StreamID  uuid.UUID     `json:"stream_id"`
+	UserID    uuid.UUID     `json:"user_id"`
+	CreatedBy uuid.NullUUID `json:"created_by"`
+	Reason    string        `json:"reason"`
+	CreatedAt time.Time     `json:"created_at"`
+	ExpiresAt sql.NullTime  `json:"expires_at"`
+}
+
+type LiveChatMessage struct {
+	ID             int64         `json:"id"`
+	StreamID       uuid.UUID     `json:"stream_id"`
+	UserID         uuid.NullUUID `json:"user_id"`
+	AuthorName     string        `json:"author_name"`
+	AuthorUsername string        `json:"author_username"`
+	AuthorRole     string        `json:"author_role"`
+	Body           string        `json:"body"`
+	ClientMsgID    uuid.UUID     `json:"client_msg_id"`
+	CreatedAt      time.Time     `json:"created_at"`
+	PublishedAt    sql.NullTime  `json:"published_at"`
+	DeletedAt      sql.NullTime  `json:"deleted_at"`
+	DeletedBy      uuid.NullUUID `json:"deleted_by"`
+}
+
 type LiveStream struct {
 	ID         uuid.UUID    `json:"id"`
 	HostUserID uuid.UUID    `json:"host_user_id"`

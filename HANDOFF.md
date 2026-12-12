@@ -1,5 +1,130 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-12 — Live chat Centrifugo v6 (branch `feat/live-chat`)
+
+Status: **implemented + local E2E verified; belum di-deploy ke VPS**. Branch
+dibuat dari `origin/main` `2c1e4e4`; semua perubahan belum di-commit/di-push.
+Jangan merge/approve PR siapa pun dari sesi ini.
+
+**Arsitektur**
+
+- PostgreSQL tetap source of truth. `live_chat_messages` menyimpan snapshot
+  nama/username/role; pesan dihapus soft-delete dan history mengembalikan
+  tombstone `{id,deleted:true}`. `live_chat_bans` menyimpan ban per stream.
+- Centrifugo v6.10.5 OSS, channel `live:<stream_id>`. Browser tidak pernah
+  subscribe/publish sendiri: connection JWT membawa klaim server-side
+  `channels` (satu channel), `allow_subscribe_for_client=false`,
+  `allow_publish_for_client=false`, history 100 pesan / 1 jam,
+  `force_recovery=true`. Publish hanya dari gateway ke HTTP API internal
+  `centrifugo:8001`.
+- Guest boleh membaca (`sub=guest:<uuid>` dari query `guest_id`). Klien wajib
+  mengirim **`guest_id` yang sama** di setiap request token (termasuk saat
+  refresh); kalau `sub` berubah, Centrifugo menutup socket dengan 3500 dan
+  klien berhenti reconnect. Kirim, hapus, ban/unban, dan list-ban butuh
+  Zitadel JWT. Host stream + user di `LIVE_CHAT_MODERATOR_USER_IDS` boleh
+  moderasi; host/moderator tidak bisa dibanned.
+- Ban hanya memblokir kirim; target tetap bisa membaca. Stream `ended`
+  read-only; stop stream mem-publish `stream_ended` agar UI langsung berubah.
+- Redis khusus `redis-centrifugo` (tanpa AOF, `maxmemory 64mb`,
+  `allkeys-lru`) supaya cache chat tidak menyentuh Redis Asynq.
+- Retensi: janitor live (interval 1 menit) menghapus chat/ban untuk stream
+  `ended` lebih lama dari `LIVE_CHAT_RETENTION` (default `168h`) dalam batch
+  1000. Account deletion menghapus pesan/ban user, chat di stream yang ia
+  host, dan men-null-kan `deleted_by`/`created_by` sebelum `TombstoneUser`.
+- Endpoint: `GET .../chat/token`, `GET .../chat/messages`,
+  `GET .../chat/presence`, `POST .../chat/messages`,
+  `DELETE .../chat/messages/{id}`, `GET/POST .../chat/bans`,
+  `DELETE .../chat/bans/{user_id}`. Swagger punya tag **Live Chat**, skema,
+  dan response 403/409/422/503.
+
+**Env produksi (isi di `.env` VPS SEBELUM `git pull`/compose)**
+
+```dotenv
+LIVE_CHAT_ENABLED=true
+CENTRIFUGO_API_URL=http://centrifugo:8001
+CENTRIFUGO_WS_URL=wss://api.mokibox.my.id/centrifugo/connection/websocket
+CENTRIFUGO_API_KEY=<openssl rand -hex 32>
+CENTRIFUGO_TOKEN_SECRET=<openssl rand -hex 32, min 32 char>
+CENTRIFUGO_REDIS_PASSWORD=<openssl rand -hex 24>
+CENTRIFUGO_ALLOWED_ORIGINS="https://mokibox.my.id https://www.mokibox.my.id https://api.mokibox.my.id"
+CENTRIFUGO_CONNECTION_LIMIT=10
+LIVE_CHAT_TOKEN_TTL=2h
+LIVE_CHAT_RETENTION=168h
+LIVE_CHAT_PRESENCE_CACHE_TTL=5s
+LIVE_CHAT_MODERATOR_USER_IDS=
+```
+
+`CENTRIFUGO_API_KEY`/`CENTRIFUGO_TOKEN_SECRET` dipakai oleh gateway **dan**
+Centrifugo, jadi nilainya harus sama (compose meneruskan variabel `.env` yang
+sama ke kedua service). Jangan pernah menaruh API key di browser.
+`CENTRIFUGO_ALLOWED_ORIGINS` berisi spasi, jadi **kutip nilainya** di `.env`;
+`scripts/local/*.sh` meng-`source` file itu dan nilai tanpa kutip akan
+dieksekusi sebagai perintah shell.
+
+**Deploy VPS (aaPanel)**
+
+1. Backup DB; tambahkan env di atas ke `.env` (600) sebelum pull.
+2. Terapkan `migrations/022_live_chat.sql` **sebelum** recreate gateway.
+   Forward-only; cek `to_regclass` sesudahnya.
+3. Naikkan service baru + gateway memakai tiga file eksplisit:
+   `docker compose -f docker-compose.yml -f docker-compose.override.yml -f docker-compose.ports.yml up -d redis-centrifugo centrifugo`
+   lalu `build api-gateway` + `up -d --no-deps api-gateway`.
+   Port publik hanya `127.0.0.1:8187:8000`; API/health Centrifugo ada di
+   `:8001` internal dan tidak boleh dipublikasikan ke host.
+4. Tambahkan location ini ke vhost aaPanel `api.mokibox.my.id` (di atas
+   `location /`):
+
+```nginx
+location /centrifugo/ {
+    proxy_pass http://127.0.0.1:8187/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+    proxy_buffering off;
+}
+```
+
+`proxy_pass` memakai trailing slash agar `/centrifugo/connection/websocket`
+diteruskan sebagai `/connection/websocket`. `CENTRIFUGO_ALLOWED_ORIGINS`
+harus memuat origin halaman SPA (bukan origin WebSocket), karena browser
+mengirim `Origin` halaman. Origin yang tidak terdaftar ditolak saat handshake
+(403).
+
+**Verifikasi (nyata, sudah dijalankan di lokal)**
+
+- `gofmt`, `go build ./...`, `go vet ./...`, `staticcheck ./...`, `go test
+  ./...`, `go test -race ./...`, `sqlc generate` (tanpa drift), `docker
+  compose config -q`, `nginx -t`.
+- `bash scripts/local/qc.sh` → **14 PASS / 0 FAIL** (termasuk live chat HTTP
+  dan WebSocket; skripnya memakai `test1`/`test2` lokal).
+- `go run ./scripts/smoketest/phase15_live_chat` → **39 PASS / 0 FAIL**
+  (guest token, idempotensi, ban/unban, delete/tombstone, ended 409, retensi
+  SQL 168 jam).
+- `python3 scripts/local/live_chat_ws_probe.py` → **12 PASS / 0 FAIL**
+  (WebSocket lewat nginx lokal, `connect.subs`, publication `message`,
+  `message_deleted`, `stream_ended`).
+- Redocly lint Swagger: lolos (2 warning lama: `info.license`, scope Zitadel).
+- Container Centrifugo v6.10.5 dengan env persis compose: publish API,
+  presence_stats, health `:8001` 200, `/api` publik 404, origin salah 403,
+  origin benar 101, JWT `channels` diterima dan push publication diterima.
+- Belum bisa dijalankan lokal: handshake/CORS lewat aaPanel produksi dan
+  smoke dengan user production. Itu tetap tugas deploy.
+
+**Catatan/keputusan yang perlu dikonfirmasi pemilik**
+
+- Chat aktif untuk stream `created` (belum `ended`); liveness nyata tetap
+  dari MediaMTX.
+- Retensi default 168 jam; bisa diubah lewat env tanpa deploy kode.
+- Ban memblokir kirim saja, bukan membaca.
+- Account deletion menghapus seluruh chat di stream yang di-host user itu.
+- Redis chat terpisah dari Redis aplikasi/Asynq.
+
 ## Update 2026-12-09 — Issue #131: chat Matrix tanpa login ulang
 
 - Keputusan `sub` ↔ localpart: JWT `sub` = Zitadel `sub` (`users.zitadel_id`), jadi

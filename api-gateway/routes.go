@@ -21,6 +21,7 @@
 //   - POST /api/users/me/avatar/upload-intent (auth)
 //   - POST /api/users/me/avatar/confirm       (auth)
 //   - GET  /api/users/:id                    (auth)
+//   - GET  /api/users/:id/chat-identity      (auth; Matrix localpart)
 //   - GET  /api/users/:id/videos             (auth)
 //   - POST /api/users/:id/follow             (auth)
 //   - DELETE /api/users/:id/follow           (auth)
@@ -123,6 +124,10 @@ type RouterDeps struct {
 	// it in here. Tests can pass a stub that satisfies
 	// middleware.TokenVerifier.
 	AuthVerifier middleware.TokenVerifier
+	// LiveChat is the optional chat handler. main.go builds it once so the
+	// same instance serves HTTP and the retention janitor; tests may leave it
+	// nil and NewRouter constructs one from Cfg.
+	LiveChat *handlers.LiveChatHandler
 	// WebhookSigningKey is the ZITADEL_TARGET_SIGNING_KEY
 	// used to verify the HMAC on every Actions V2 call.
 	// Kept as a separate field (not buried in Cfg) so
@@ -352,6 +357,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	api.PUT("/users/me", uh.UpdateMe)
 	api.PUT("/users/me/username", uh.UpdateUsername)
 	api.GET("/users/:id", uh.GetUserProfile)
+	api.GET("/users/:id/chat-identity", handlers.NewChatIdentityHandler(d.Queries).GetIdentity)
 	api.GET("/users/:id/videos", uh.GetUserVideos)
 
 	avatarH, err := handlers.NewAvatarHandler(d.Queries, d.R2, d.Queue, d.Cfg)
@@ -623,6 +629,46 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		e.GET("/api/live/streams", lh.ListStreams, liveReadLimit)
 		e.GET("/api/live/streams/:id", lh.GetStream, liveReadLimit)
 		e.POST("/api/live/mediamtx/auth", lh.MediaMTXAuth)
+
+		// Live chat (Centrifugo). Sending, moderation, and token minting are
+		// disabled unless LIVE_CHAT_ENABLED=true; reading is possible with a
+		// guest token so the history stays visible to anonymous viewers.
+		if d.Cfg.LiveChatEnabled {
+			lch := d.LiveChat
+			if lch == nil {
+				lch, err = handlers.NewLiveChatHandler(d.Queries, d.Cfg)
+				if err != nil {
+					panic(fmt.Sprintf("api-gateway: NewLiveChatHandler: %v", err))
+				}
+			}
+			lh.Chat = lch
+			chatTokenLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+				Rate: rate.Limit(1), Burst: 20, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+			}, trustedProxyCIDRs)
+			if err != nil {
+				panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for live chat token: %v", err))
+			}
+			chatSendLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+				Rate: rate.Limit(0.5), Burst: 10, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+			})
+			if err != nil {
+				panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for live chat send: %v", err))
+			}
+			chatModerateLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+				Rate: rate.Limit(0.2), Burst: 10, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
+			})
+			if err != nil {
+				panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for live chat moderation: %v", err))
+			}
+			e.GET("/api/live/streams/:id/chat/token", lch.GetToken, authenticateOptional, chatTokenLimit)
+			e.GET("/api/live/streams/:id/chat/messages", lch.ListMessages, liveReadLimit)
+			e.GET("/api/live/streams/:id/chat/presence", lch.Presence, liveReadLimit)
+			api.POST("/live/streams/:id/chat/messages", lch.SendMessage, chatSendLimit)
+			api.DELETE("/live/streams/:id/chat/messages/:message_id", lch.DeleteMessage, chatModerateLimit)
+			api.GET("/live/streams/:id/chat/bans", lch.ListBans, chatModerateLimit)
+			api.POST("/live/streams/:id/chat/bans", lch.BanUser, chatModerateLimit)
+			api.DELETE("/live/streams/:id/chat/bans/:user_id", lch.UnbanUser, chatModerateLimit)
+		}
 	}
 
 	// Video download (issue #121). The 404/403/409 decision is made

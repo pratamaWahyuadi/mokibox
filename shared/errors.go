@@ -134,6 +134,24 @@ const (
 	// username collides with an existing one under the
 	// case-insensitive unique index (SQLSTATE 23505). 409.
 	CodeUsernameTaken ErrorCode = "USERNAME_TAKEN"
+
+	// CodeLiveChatStreamEnded is returned when a message is
+	// sent after the stream row has been marked ended. 409.
+	CodeLiveChatStreamEnded ErrorCode = "LIVE_CHAT_STREAM_ENDED"
+
+	// CodeLiveChatConflict is returned when a client_msg_id
+	// is reused for a different author or already-deleted
+	// message. 409.
+	CodeLiveChatConflict ErrorCode = "LIVE_CHAT_CONFLICT"
+
+	// CodeLiveChatPublishFailed means the message was stored
+	// in PostgreSQL but the Centrifugo publish failed. The
+	// client may retry with the same client_msg_id. 503.
+	CodeLiveChatPublishFailed ErrorCode = "LIVE_CHAT_PUBLISH_FAILED"
+
+	// CodeLiveChatUnavailable is returned when the chat
+	// datastore or Centrifugo cannot serve the request. 503.
+	CodeLiveChatUnavailable ErrorCode = "LIVE_CHAT_UNAVAILABLE"
 )
 
 // knownErrorCodes lists every ErrorCode constant declared
@@ -174,6 +192,10 @@ var knownErrorCodes = []ErrorCode{
 	CodeDMInboxFull,
 	CodeUsernameChangeCooldown,
 	CodeUsernameTaken,
+	CodeLiveChatStreamEnded,
+	CodeLiveChatConflict,
+	CodeLiveChatPublishFailed,
+	CodeLiveChatUnavailable,
 	CodeInternalError,
 }
 
@@ -205,6 +227,10 @@ var (
 	ErrDMInboxFull            = errors.New("dm inbox full")
 	ErrUsernameChangeCooldown = errors.New("username change cooldown")
 	ErrUsernameTaken          = errors.New("username taken")
+	ErrLiveChatStreamEnded    = errors.New("live chat stream ended")
+	ErrLiveChatConflict       = errors.New("live chat conflict")
+	ErrLiveChatPublishFailed  = errors.New("live chat publish failed")
+	ErrLiveChatUnavailable    = errors.New("live chat unavailable")
 )
 
 // httpStatusFor maps a sentinel error to the HTTP status
@@ -255,6 +281,10 @@ func httpStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrUsernameTaken):
 		return http.StatusConflict
+	case errors.Is(err, ErrLiveChatStreamEnded), errors.Is(err, ErrLiveChatConflict):
+		return http.StatusConflict
+	case errors.Is(err, ErrLiveChatPublishFailed), errors.Is(err, ErrLiveChatUnavailable):
+		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrInternal):
 		return http.StatusInternalServerError
 	default:
@@ -291,6 +321,10 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusServiceUnavailable
 	case CodeUsernameTaken:
 		return http.StatusConflict
+	case CodeLiveChatStreamEnded, CodeLiveChatConflict:
+		return http.StatusConflict
+	case CodeLiveChatPublishFailed, CodeLiveChatUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}
@@ -347,6 +381,14 @@ func codeFor(err error) ErrorCode {
 		return CodeUsernameChangeCooldown
 	case errors.Is(err, ErrUsernameTaken):
 		return CodeUsernameTaken
+	case errors.Is(err, ErrLiveChatStreamEnded):
+		return CodeLiveChatStreamEnded
+	case errors.Is(err, ErrLiveChatConflict):
+		return CodeLiveChatConflict
+	case errors.Is(err, ErrLiveChatPublishFailed):
+		return CodeLiveChatPublishFailed
+	case errors.Is(err, ErrLiveChatUnavailable):
+		return CodeLiveChatUnavailable
 	default:
 		return CodeInternalError
 	}

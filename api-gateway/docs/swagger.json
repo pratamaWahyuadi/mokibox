@@ -57,6 +57,10 @@
       "description": "Legacy E2EE DM relay (disabled in the composed stack; Tuwunel is the chat service). Opaque ciphertext only; the server never decrypts messages."
     },
     {
+      "name": "Live Chat",
+      "description": "Live-stream chat via Centrifugo (enabled only when LIVE_ENABLED and LIVE_CHAT_ENABLED are true). Anonymous viewers can read; sending, deleting and banning require a Zitadel JWT. Guests receive a server-side subscription token so the browser never subscribes manually."
+    },
+    {
       "name": "Live",
       "description": "Live streaming via MediaMTX (enabled by LIVE_ENABLED). RTMP publish is authenticated; list/detail/playback are public."
     },
@@ -412,6 +416,45 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/users/{id}/chat-identity": {
+      "get": {
+        "tags": [
+          "Chat"
+        ],
+        "operationId": "getUserChatIdentity",
+        "summary": "Resolve a discoverable MokiBox user to their Matrix localpart.",
+        "description": "Authenticated endpoint used after username search. Returns the lower-cased Zitadel subject mapped to the user's Matrix localpart. Inactive, missing, or private users not visible to the caller return 404. Self-chat is rejected.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/UserId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matrix identity for the selected user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatIdentityResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/Internal"
           }
         }
       }
@@ -3956,6 +3999,472 @@
           }
         }
       }
+    },
+    "/api/live/streams/{id}/chat/token": {
+      "get": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatToken",
+        "summary": "Mint a Centrifugo connection token for this stream chat.",
+        "description": "Authentication is OPTIONAL: a valid Bearer token yields a user token; no Authorization header yields a guest read-only token. A present-but-invalid token is 401. The token embeds only this stream channel in the server-side `channels` claim, so `allow_subscribe_for_client` stays false. Token TTL defaults to 2h and the client must call this endpoint again through `getToken`. Returns 404 when the stream does not exist or the feature flag is off.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          },
+          {
+            "name": "guest_id",
+            "in": "query",
+            "required": false,
+            "description": "Guest only. Send the same UUID on every token request so a refresh keeps the same subject.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection token; schema is the data payload. Cache-Control: no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatTokenData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/chat/messages": {
+      "get": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatListMessages",
+        "summary": "Read recent chat history (public).",
+        "description": "Returns up to `limit` messages in chronological order, newest page first. Deleted rows are returned as tombstones ({id,deleted:true}) so a reconnect can remove a message even when the realtime delete event was missed. Paginate older pages with `before_id` from `next_before_id`.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          },
+          {
+            "name": "before_id",
+            "in": "query",
+            "required": false,
+            "description": "Return messages with id lower than this cursor. Omit for the newest page.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "History page; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatHistoryData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatSendMessage",
+        "summary": "Send a chat message (login required).",
+        "description": "Requires a valid Zitadel JWT and a stream that is not ended. The server stores the row in PostgreSQL before publishing to Centrifugo; retrying with the same `client_msg_id` is idempotent. A 503 LIVE_CHAT_PUBLISH_FAILED means the row was stored but fan-out failed: retry with the same client_msg_id. Banned users get 403. Messages are plain text, 1-500 characters, newlines and tabs allowed.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveChatSendRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Message stored and published; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatSendData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/chat/messages/{message_id}": {
+      "delete": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatDeleteMessage",
+        "summary": "Soft-delete a chat message (host or moderator).",
+        "description": "Idempotent. The row is soft-deleted and a message_deleted event is published. Only the stream host and LIVE_CHAT_MODERATOR_USER_IDS may call this. A 503 LIVE_CHAT_PUBLISH_FAILED means the delete committed but fan-out failed; retrying is safe.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          },
+          {
+            "name": "message_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Message deleted (or already deleted)."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/chat/presence": {
+      "get": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatPresence",
+        "summary": "Read online viewer counts (public).",
+        "description": "Proxies Centrifugo presence_stats. The result is cached server-side for LIVE_CHAT_PRESENCE_CACHE_TTL (default 5s). Clients do not have presence permission on the channel.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Presence counts; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatPresenceData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/chat/bans": {
+      "get": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatListBans",
+        "summary": "List active bans for this stream (host or moderator).",
+        "description": "Expired bans are excluded. Only the host and LIVE_CHAT_MODERATOR_USER_IDS may call this.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active bans; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatBanListData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatBanUser",
+        "summary": "Ban a user from sending in this stream chat (host or moderator).",
+        "description": "Upserts the ban. A ban blocks sending only; the target can still read until the stream ends. The host, configured moderators, and the caller themselves cannot be banned (422). `expires_at` is optional RFC3339; omit for a permanent ban. A 200 response contains the stored ban.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveChatBanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ban stored; schema is the data payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/LiveChatBanData"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          }
+        }
+      }
+    },
+    "/api/live/streams/{id}/chat/bans/{user_id}": {
+      "delete": {
+        "tags": [
+          "Live Chat"
+        ],
+        "operationId": "liveChatUnbanUser",
+        "summary": "Remove a user ban (host or moderator).",
+        "description": "Idempotent: a missing ban still returns 204. Only the host and LIVE_CHAT_MODERATOR_USER_IDS may call this.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/LiveStreamId"
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ban removed (or absent)."
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4160,7 +4669,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "Machine-readable code from shared/errors.go, e.g. VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, VIDEO_STATUS_CONFLICT, AVATAR_UPLOAD_CONFLICT, VIDEO_NOT_READY, UPLOAD_MISSING, UPLOAD_SIZE_INVALID, DOWNLOAD_DISABLED, DOWNLOAD_NOT_READY, SELF_FOLLOW_NOT_ALLOWED, WEBHOOK_INVALID_SIGNATURE, WEBHOOK_EVENT_UNSUPPORTED, INTERNAL_ERROR, RATE_LIMITED.",
+                "description": "Machine-readable code from shared/errors.go, e.g. VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, VIDEO_STATUS_CONFLICT, AVATAR_UPLOAD_CONFLICT, VIDEO_NOT_READY, UPLOAD_MISSING, UPLOAD_SIZE_INVALID, DOWNLOAD_DISABLED, DOWNLOAD_NOT_READY, SELF_FOLLOW_NOT_ALLOWED, WEBHOOK_INVALID_SIGNATURE, WEBHOOK_EVENT_UNSUPPORTED, LIVE_CHAT_STREAM_ENDED, LIVE_CHAT_CONFLICT, LIVE_CHAT_PUBLISH_FAILED, LIVE_CHAT_UNAVAILABLE, INTERNAL_ERROR, RATE_LIMITED.",
                 "example": "NOT_FOUND"
               },
               "message": {
@@ -6455,6 +6964,24 @@
           }
         }
       },
+      "ChatIdentityResponse": {
+        "type": "object",
+        "description": "Envelope {\"data\": ...} carrying the recipient Matrix localpart.",
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "matrix_localpart"
+            ],
+            "properties": {
+              "matrix_localpart": {
+                "type": "string",
+                "description": "Lower-cased Zitadel subject used as the Matrix localpart."
+              }
+            }
+          }
+        }
+      },
       "VideoDownloadData": {
         "type": "object",
         "description": "Response of GET /api/videos/{id}/download.",
@@ -6519,6 +7046,338 @@
           "video_id",
           "allow_download"
         ]
+      },
+      "LiveChatMe": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "username",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name snapshot."
+          },
+          "username": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "host",
+              "moderator"
+            ]
+          }
+        }
+      },
+      "LiveChatTokenData": {
+        "type": "object",
+        "required": [
+          "token",
+          "ws_url",
+          "channel",
+          "expires_at",
+          "stream_status",
+          "read_only",
+          "can_send",
+          "can_moderate"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "HS256 Centrifugo connection JWT. Never log or persist it."
+          },
+          "ws_url": {
+            "type": "string",
+            "description": "WebSocket endpoint to pass to new Centrifuge(ws_url, {token})."
+          },
+          "channel": {
+            "type": "string",
+            "example": "live:3f0e2f4a-3d8a-4f0e-9e8f-6a0e3d8a4f0e"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stream_status": {
+            "type": "string",
+            "enum": [
+              "created",
+              "ended"
+            ]
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "True for guests and ended streams."
+          },
+          "can_send": {
+            "type": "boolean"
+          },
+          "can_moderate": {
+            "type": "boolean"
+          },
+          "send_blocked_reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "anonymous",
+              "banned",
+              "stream_ended"
+            ]
+          },
+          "me": {
+            "type": "object",
+            "nullable": true,
+            "description": "Null for guests.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LiveChatMe"
+              }
+            ]
+          }
+        }
+      },
+      "LiveChatAuthor": {
+        "type": "object",
+        "required": [
+          "name",
+          "username",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "viewer",
+              "host",
+              "moderator"
+            ]
+          }
+        }
+      },
+      "LiveChatMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "client_msg_id",
+          "author",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "client_msg_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "author": {
+            "$ref": "#/components/schemas/LiveChatAuthor"
+          },
+          "body": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted": {
+            "type": "boolean",
+            "description": "Present only when true; history uses LiveChatTombstone instead."
+          }
+        }
+      },
+      "LiveChatTombstone": {
+        "type": "object",
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deleted": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        }
+      },
+      "LiveChatHistoryData": {
+        "type": "object",
+        "required": [
+          "messages",
+          "has_more"
+        ],
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/LiveChatMessage"
+                },
+                {
+                  "$ref": "#/components/schemas/LiveChatTombstone"
+                }
+              ]
+            }
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_before_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pass as before_id for the next older page."
+          }
+        }
+      },
+      "LiveChatPresenceData": {
+        "type": "object",
+        "required": [
+          "online_users",
+          "online_clients"
+        ],
+        "properties": {
+          "online_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "online_clients": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LiveChatSendRequest": {
+        "type": "object",
+        "required": [
+          "client_msg_id",
+          "body"
+        ],
+        "properties": {
+          "client_msg_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Client-generated UUID used for idempotent retries."
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      },
+      "LiveChatSendData": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/LiveChatMessage"
+          }
+        }
+      },
+      "LiveChatBanRequest": {
+        "type": "object",
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "LiveChatBan": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "name",
+          "username",
+          "reason",
+          "created_at"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "LiveChatBanData": {
+        "type": "object",
+        "required": [
+          "ban"
+        ],
+        "properties": {
+          "ban": {
+            "$ref": "#/components/schemas/LiveChatBan"
+          }
+        }
+      },
+      "LiveChatBanListData": {
+        "type": "object",
+        "required": [
+          "bans"
+        ],
+        "properties": {
+          "bans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveChatBan"
+            }
+          }
+        }
       }
     },
     "responses": {
@@ -6564,6 +7423,46 @@
       },
       "RateLimited": {
         "description": "Rate limited / daily quota exceeded (429).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "403 — authenticated but not allowed (FORBIDDEN), or a ban blocks sending.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "409 — state conflict (CONFLICT code family).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "422 — semantically invalid request (VALIDATION_ERROR), e.g. banning the host or a moderator.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ServiceUnavailable": {
+        "description": "503 — live chat temporarily unavailable or Centrifugo publish failed. Safe to retry (LIVE_CHAT_UNAVAILABLE / LIVE_CHAT_PUBLISH_FAILED).",
         "content": {
           "application/json": {
             "schema": {
