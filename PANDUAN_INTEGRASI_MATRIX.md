@@ -129,27 +129,28 @@ Semua endpoint di bawah ini di-host oleh **API Gateway** MokiBox (`https://api.m
 
 **Request:**
 ```
-GET /api/chat/token
+POST /api/chat/token
 Authorization: Bearer <ZITADEL_ACCESS_TOKEN>
+Content-Type: application/json
 ```
 
 **Response (contoh):**
 ```json
 {
   "data": {
-    "access_token": "MDAy...",
-    "home_server": "https://chat.mokibox.my.id",
-    "user_id": "@test1:mokibox.my.id",
-    "device_id": "QBUAZIFVDK",
-    "expires_in": 86400
+    "token": "eyJhbGciOiJIUzI1NiIs...",  // JWT untuk login ke Matrix
+    "expires_at": "2026-12-13T10:00:00Z",
+    "user_id": "401542322820481027"      // localpart (lowercase Zitadel ID)
   }
 }
 ```
 
 Catatan:
 - Endpoint ini butuh `Authorization: Bearer <token>` dari Zitadel (user sudah login).
-- `access_token` ini adalah **Matrix access token**. Simpan aman, jangan tampilkan ke user lain.
-- `home_server` adalah URL Matrix homeserver yang akan digunakan aplikasi untuk connect.
+- Method harus **POST** (bukan GET).
+- `token` adalah **JWT** yang harus ditukar ke Matrix access token via endpoint Matrix login (`/_matrix/client/v3/login` dengan `login_type=m.login.jwt`).
+- `user_id` adalah localpart Matrix (lowercase Zitadel ID). Alamat Matrix lengkap: `@<user_id>:chat.mokibox.my.id`.
+- `home_server` adalah `https://chat.mokibox.my.id` (tetap, tidak dikembalikan di response).
 
 ### 6.2 Informasi Stream (opsional, untuk chat live)
 
@@ -169,23 +170,35 @@ Kembalikan token Centrifugo untuk chat realtime siaran live (berbeda dengan Matr
 ### Langkah 1: User login ke Zitadel
 Aplikasi kamu arahkan user ke halaman login Zitadel. Setelah berhasil, aplikasi dapat **Zitadel access token**.
 
-### Langkah 2: Aplikasi minta token Matrix
+### Langkah 2: Aplikasi minta JWT Matrix
 ```bash
-curl -sk https://api.mokibox.my.id/api/chat/token \
-  -H "Authorization: Bearer <ZITADEL_ACCESS_TOKEN>"
+curl -sk -X POST https://api.mokibox.my.id/api/chat/token \
+  -H "Authorization: Bearer <ZITADEL_ACCESS_TOKEN>" \
+  -H "Content-Type: application/json"
 ```
 
-### Langkah 3: Aplikasi connect ke Matrix
+### Langkah 3: Tukar JWT ke Matrix Access Token
+JWT dari langkah 2 harus ditukar ke access token Matrix lewat endpoint login Matrix:
+
+```bash
+curl -sk -X POST https://chat.mokibox.my.id/_matrix/client/v3/login \
+  -H "Content-Type: application/json" \
+  -d '{"type":"m.login.jwt","token":"<JWT_DARI_LANGKAH_2>"}'
+```
+
+Response berisi `access_token`, `device_id`, `user_id` (Matrix ID lengkap).
+
+### Langkah 4: Aplikasi connect ke Matrix
 Pakai Matrix client (misal `matrix-js-sdk` di JavaScript, atau `matrix-rust-sdk` di mobile):
 
 ```javascript
 import { MatrixClient } from "matrix-js-sdk";
 
 const client = MatrixClient.create({
-  baseUrl: "https://chat.mokibox.my.id", // dari response home_server
-  accessToken: "<MATRIX_ACCESS_TOKEN>", // dari response access_token
-  userId: "@test1:mokibox.my.id",       // dari response user_id
-  deviceId: "QBUAZIFVDK",               // dari response device_id
+  baseUrl: "https://chat.mokibox.my.id",
+  accessToken: "<MATRIX_ACCESS_TOKEN_DARI_LANGKAH_3>",
+  userId: "@401542322820481027:chat.mokibox.my.id",  // dari response langkah 3
+  deviceId: "<DEVICE_ID_DARI_LANGKAH_3>",             // dari response langkah 3
 });
 
 await client.startClient();
@@ -250,14 +263,14 @@ Jika satu user punya dua `sub` yang berbeda, mereka akan dapat **dua akun Matrix
 
 - [ ] Domain `chat.mokibox.my.id` sudah arahkan ke IP VPS
 - [ ] TLS/SSL aktif untuk `chat.mokibox.my.id`
-- [ ] Port `8008` dan `8448` dibuka di firewall
+- [ ] Port `443` (HTTPS) dibuka di firewall; Matrix client connect lewat nginx proxy ke `chat.mokibox.my.id` (port 8008 internal, tidak perlu dibuka langsung)
 - [ ] `CHAT_JWT_SECRET` dibuat (`openssl rand -hex 32`)
 - [ ] `CHAT_JWT_SECRET` ditambahkan ke `.env` di VPS
 - [ ] OIDC app dibuat di Zitadel (dapat `client_id` dan `client_secret`)
 - [ ] `ZITADEL_CHAT_CLIENT_ID` dan `ZITADEL_CHAT_CLIENT_SECRET` diisi di `.env`
 - [ ] `TUWUNEL_PUBLIC_URL` diisi di `.env`
 - [ ] Docker Compose dijalankan: `docker compose -f docker-compose.yml -f docker-compose.local.yml up -d`
-- [ ] Aplikasi bisa panggil `GET /api/chat/token` dan dapat `access_token`
+- [ ] Aplikasi bisa panggil `POST /api/chat/token` dan dapat JWT untuk login Matrix
 - [ ] Aplikasi bisa connect ke Matrix pakai `matrix-js-sdk` atau SDK lain
 - [ ] Test buat room dan kirim pesan berhasil
 
@@ -284,7 +297,7 @@ ZITADEL_CHAT_CLIENT_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 | Gejala | Kemungkinan Penyebaik | Solusi |
 |---|---|---|
 | `401 Unauthorized` saat `/api/chat/token` | Zitadel token salah/kadaluarsa | Login ulang, ambil Zitadel access token baru |
-| Matrix client tidak bisa connect | TLS/SSL belum aktif atau port 8008 diblokir | Aktifkan HTTPS, buka firewall port 8008 |
+| Matrix client tidak bisa connect | TLS/SSL belum aktif atau nginx proxy tidak jalan | Aktifkan HTTPS, pastikan nginx proxy ke `chat.mokibox.my.id` jalan |
 | User dapat 2 akun Matrix | `sub` Zitadel berbeda di tiap login | Pastikan login pakai akun Zitadel yang sama |
 | `.well-known` tidak ketemu | Nginx belum serve `/.well-known/matrix/client` | Cek `deploy/nginx/default.conf` atau `local-tls.conf` |
 | `CHAT_JWT_SECRET` tidak cocok | Nilai berbeda di `.env` dan aplikasi | Sama-kan nilai `CHAT_JWT_SECRET` di kedua sisi |
