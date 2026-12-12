@@ -21,7 +21,7 @@
 //   - POST /api/users/me/avatar/upload-intent (auth)
 //   - POST /api/users/me/avatar/confirm       (auth)
 //   - GET  /api/users/:id                    (auth)
-//   - GET  /api/users/:id/chat-identity      (auth; Matrix localpart)
+
 //   - GET  /api/users/:id/videos             (auth)
 //   - POST /api/users/:id/follow             (auth)
 //   - DELETE /api/users/:id/follow           (auth)
@@ -357,7 +357,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	api.PUT("/users/me", uh.UpdateMe)
 	api.PUT("/users/me/username", uh.UpdateUsername)
 	api.GET("/users/:id", uh.GetUserProfile)
-	api.GET("/users/:id/chat-identity", handlers.NewChatIdentityHandler(d.Queries).GetIdentity)
+
 	api.GET("/users/:id/videos", uh.GetUserVideos)
 
 	avatarH, err := handlers.NewAvatarHandler(d.Queries, d.R2, d.Queue, d.Cfg)
