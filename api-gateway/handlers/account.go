@@ -78,6 +78,12 @@ type accountTxStore interface {
 	DeleteMarketplaceFavoritesByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteMarketplaceListingsBySeller(ctx context.Context, sellerUserID uuid.UUID) error
 	InsertMarketplaceCleanupOutbox(ctx context.Context, keys []string) error
+	DeleteLiveChatMessagesByHost(ctx context.Context, hostUserID uuid.UUID) error
+	DeleteLiveChatBansByHost(ctx context.Context, hostUserID uuid.UUID) error
+	DeleteLiveChatMessagesByUser(ctx context.Context, userID uuid.UUID) error
+	DeleteLiveChatBansByUser(ctx context.Context, userID uuid.UUID) error
+	ClearLiveChatMessageDeletedBy(ctx context.Context, userID uuid.UUID) error
+	ClearLiveChatBanCreatedBy(ctx context.Context, userID uuid.UUID) error
 	TombstoneUser(ctx context.Context, id uuid.UUID) (db.User, error)
 }
 
@@ -379,12 +385,39 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		if err := qtx.DeleteMarketplaceListingsBySeller(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete Marketplace listings: %v", err))
 		}
-		if err := qtx.InsertMarketplaceCleanupOutbox(ctx, marketplaceKeys); err != nil {
-			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("record Marketplace image cleanup: %v", err))
+		// Only record cleanup outbox if there are actual image keys to clean up.
+		// Empty array is rejected by the DB constraint on marketplace_cleanup_outbox.
+		if len(marketplaceKeys) > 0 {
+			if err := qtx.InsertMarketplaceCleanupOutbox(ctx, marketplaceKeys); err != nil {
+				return shared.Wrap(shared.ErrInternal, fmt.Sprintf("record Marketplace image cleanup: %v", err))
+			}
 		}
 
-		// Step 10: tombstone. Username placeholder is
-		// Step 8: tombstone. Username placeholder is
+		// Step 10: live chat. TombstoneUser leaves the users row in place,
+		// so the FK ON DELETE SET NULL actions on live_chat_messages and
+		// live_chat_bans never fire. Remove the user's messages and bans,
+		// the chat attached to streams they hosted, and the moderator
+		// attribution left on other people's rows explicitly.
+		if err := qtx.DeleteLiveChatMessagesByHost(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete live chat host messages: %v", err))
+		}
+		if err := qtx.DeleteLiveChatBansByHost(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete live chat host bans: %v", err))
+		}
+		if err := qtx.DeleteLiveChatMessagesByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete live chat messages: %v", err))
+		}
+		if err := qtx.DeleteLiveChatBansByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete live chat bans: %v", err))
+		}
+		if err := qtx.ClearLiveChatMessageDeletedBy(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("clear live chat deleted_by: %v", err))
+		}
+		if err := qtx.ClearLiveChatBanCreatedBy(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("clear live chat created_by: %v", err))
+		}
+
+		// Step 11: tombstone. Username placeholder is
 		// deterministic so the UNIQUE constraint on
 		// username keeps holding.
 		if _, err := qtx.TombstoneUser(ctx, userID); err != nil {

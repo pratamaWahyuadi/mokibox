@@ -39,3 +39,13 @@ deploy/local/certs/
 # and deployment archives; use environment/file substitution instead.
 opencode.json
 opencode.jsonc
+
+# Local-only demo bundle — never committed (see PR scope)
+demo-live-bundle/
+demo-live-bundle.zip
+__pycache__/
+
+# Temporary patch and package files
+fix-account-delete.patch
+matrix-integration-paket.zip
+

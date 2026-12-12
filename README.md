@@ -102,6 +102,10 @@ Localpart Matrix = `sub` Zitadel huruf kecil, baik lewat SSO Element maupun JWT.
 aktif khusus untuk DM dari alur Marketplace contact seller, bukan sebagai
 pengganti UI Matrix.
 
+Klien Android Flutter tersedia di direktori `../chat_apk`. Klien menggunakan
+`GET /api/users/:id/chat-identity` setelah pencarian username untuk memperoleh
+localpart Matrix akun yang aktif dan terlihat oleh pengguna yang masuk.
+
 ### Marketplace v1
 
 Marketplace adalah REST API terpisah dengan listing, foto R2, favorit, report,

@@ -11,6 +11,7 @@ func TestLoadAPI_LiveDefaultsDisabled(t *testing.T) {
 	for _, key := range []string{
 		"LIVE_ENABLED", "LIVE_RTMP_HOST", "LIVE_RTMP_PORT", "LIVE_PUBLIC_URL",
 		"LIVE_TOKEN_TTL", "MEDIAMTX_API_URL", "LIVE_AUTH_SECRET",
+		"LIVE_CHAT_ENABLED",
 	} {
 		t.Setenv(key, "")
 	}
@@ -38,6 +39,7 @@ func TestLoadAPI_LiveDefaultsDisabled(t *testing.T) {
 
 func TestLoadAPI_LiveEnabledRequiresSecret(t *testing.T) {
 	setRequiredAPIEnv(t)
+	t.Setenv("LIVE_CHAT_ENABLED", "")
 	t.Setenv("LIVE_ENABLED", "true")
 	t.Setenv("LIVE_AUTH_SECRET", "")
 
@@ -61,6 +63,7 @@ func TestLoadAPI_LiveRejectsInvalidConfig(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			setRequiredAPIEnv(t)
+			t.Setenv("LIVE_CHAT_ENABLED", "")
 			t.Setenv("LIVE_ENABLED", "true")
 			t.Setenv("LIVE_AUTH_SECRET", "test-secret")
 			t.Setenv(tc.key, tc.value)

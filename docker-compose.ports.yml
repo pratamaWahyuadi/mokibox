@@ -17,6 +17,9 @@ services:
       - "127.0.0.1:8184:8888"    # HLS          -> live.mokibox.my.id/hls/
       - "127.0.0.1:8185:8889"    # WebRTC WHEP  -> live.mokibox.my.id/
       - "127.0.0.1:8186:9996"    # playback     -> live.mokibox.my.id/playback/
+  centrifugo:
+    ports:
+      - "127.0.0.1:8187:8000"    # WebSocket    -> api.mokibox.my.id/centrifugo/
 
 # Pin subnet jaringan backend agar TRUSTED_PROXY_CIDRS stabil.
 # Lihat prompts/IMPL-A-... §Tahap 0 dan HANDOFF.md.
