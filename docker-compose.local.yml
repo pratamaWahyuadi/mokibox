@@ -52,6 +52,7 @@ services:
       DM_E2EE_ENABLED: "true"
       MARKETPLACE_ENABLED: "true"
       LIVE_ENABLED: "true"
+      LIVE_CHAT_ENABLED: "true"
       # Trust the mkcert CA for HTTPS calls to Zitadel / MinIO.
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
@@ -74,6 +75,12 @@ services:
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
       - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
+
+  # Keep the local demo origin explicit. The local demo is served from
+  # https://api.mokibox.my.id, and an operator .env may override the default.
+  centrifugo:
+    environment:
+      CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: "https://api.mokibox.my.id https://mokibox.my.id"
 
   nginx:
     ports:

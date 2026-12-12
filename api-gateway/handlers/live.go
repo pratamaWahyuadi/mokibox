@@ -45,6 +45,10 @@ type LiveHandler struct {
 	Queries liveStore
 	Cfg     *shared.APIConfig
 	HTTP    *http.Client
+	// Chat is optional; when LIVE_CHAT_ENABLED is on, EndStream publishes a
+	// stream_ended event so connected chat clients switch to read-only
+	// immediately instead of waiting for their next status poll.
+	Chat *LiveChatHandler
 }
 
 const (
@@ -206,6 +210,9 @@ func (h *LiveHandler) EndStream(c echo.Context) error {
 		return shared.RespondError(c, shared.NewAPIError(shared.CodeLiveStopIncomplete,
 			"stream ended, but publisher disconnection failed; retry stop").
 			WithCause(err).WithStatus(http.StatusServiceUnavailable))
+	}
+	if h.Chat != nil {
+		h.Chat.PublishStreamEnded(ctx, stream.ID)
 	}
 	return shared.RespondOK(c, map[string]any{
 		"id":       stream.ID.String(),

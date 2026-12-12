@@ -748,6 +748,30 @@ func (s *stubAccountTx) InsertMarketplaceCleanupOutbox(_ context.Context, keys [
 	s.marketplaceOutbox = append(s.marketplaceOutbox, keys)
 	return nil
 }
+func (s *stubAccountTx) DeleteLiveChatMessagesByHost(ctx context.Context, hostUserID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteLiveChatMessagesByHost")
+	return nil
+}
+func (s *stubAccountTx) DeleteLiveChatBansByHost(ctx context.Context, hostUserID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteLiveChatBansByHost")
+	return nil
+}
+func (s *stubAccountTx) DeleteLiveChatMessagesByUser(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteLiveChatMessagesByUser")
+	return nil
+}
+func (s *stubAccountTx) DeleteLiveChatBansByUser(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteLiveChatBansByUser")
+	return nil
+}
+func (s *stubAccountTx) ClearLiveChatMessageDeletedBy(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "ClearLiveChatMessageDeletedBy")
+	return nil
+}
+func (s *stubAccountTx) ClearLiveChatBanCreatedBy(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "ClearLiveChatBanCreatedBy")
+	return nil
+}
 func (s *stubAccountTx) TombstoneUser(ctx context.Context, id uuid.UUID) (db.User, error) {
 	s.calls = append(s.calls, "TombstoneUser")
 	if s.tombstoneErr != nil {
@@ -813,7 +837,11 @@ func TestDeleteMe_HappyPathCascadeAndEnqueue(t *testing.T) {
 		"DeleteNotificationsByActor", "DeleteDMInboxByUser", "DeleteDMDevicesByUser", "DeleteDMBlocksByUser",
 		"DeleteMarketplaceContactsByUser", "DeleteMarketplaceReportsByUser",
 		"DeleteMarketplaceFavoritesByUser", "DeleteMarketplaceListingsBySeller",
-		"InsertMarketplaceCleanupOutbox", "TombstoneUser",
+		"InsertMarketplaceCleanupOutbox",
+		"DeleteLiveChatMessagesByHost", "DeleteLiveChatBansByHost",
+		"DeleteLiveChatMessagesByUser", "DeleteLiveChatBansByUser",
+		"ClearLiveChatMessageDeletedBy", "ClearLiveChatBanCreatedBy",
+		"TombstoneUser",
 	}
 
 	if len(tx.calls) != len(wantOrder) {
@@ -1009,6 +1037,39 @@ func TestDeleteMe_EnqueueFailureStillSucceeds(t *testing.T) {
 	}
 	if !runner.committed {
 		t.Error("cascade must be committed before the enqueue attempt")
+	}
+}
+
+// A user without marketplace images must still be deletable: the outbox
+// table rejects an empty r2_keys array (cardinality(r2_keys) > 0).
+func TestDeleteMe_NoMarketplaceImagesSkipsOutbox(t *testing.T) {
+	tx := &stubAccountTx{
+		listVideoKeys: func(context.Context, uuid.UUID) ([]db.ListVideoKeysByUserRow, error) {
+			return nil, nil
+		},
+		marketplaceImageKeys: []string{},
+	}
+	ah := newAccountHandlerForTest(&stubAccountRunner{tx: tx}, &stubEnqueuer{})
+
+	e := echo.New()
+	e.Use(middleware.Authenticate(middleware.AuthenticateConfig{
+		Verifier: testVerifier{sub: "test-sub"},
+		Queries:  testUserStore{user: viewerUser()},
+	}))
+	e.DELETE("/api/users/me", ah.DeleteMe)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/users/me", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer t")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	}
+	for _, call := range tx.calls {
+		if call == "InsertMarketplaceCleanupOutbox" {
+			t.Fatal("outbox must not be written when there are no image keys")
+		}
 	}
 }
 

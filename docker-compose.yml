@@ -81,6 +81,103 @@ services:
     # No `ports:` directive on purpose - internal only.
 
   # -------------------------------------------------
+  # Redis for Centrifugo only.
+  #
+  # Chat fan-out is ephemeral: losing it must not touch
+  # the Asynq queue or the persistent app data in the
+  # main Redis. No AOF, bounded LRU memory.
+  # -------------------------------------------------
+  redis-centrifugo:
+    image: redis:7-alpine
+    container_name: mokibox-redis-centrifugo
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${CENTRIFUGO_REDIS_PASSWORD:-}
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    environment:
+      CENTRIFUGO_REDIS_PASSWORD: ${CENTRIFUGO_REDIS_PASSWORD:-}
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$$CENTRIFUGO_REDIS_PASSWORD\" ]; then redis-cli -a \"$$CENTRIFUGO_REDIS_PASSWORD\" ping; else redis-cli ping; fi | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 100
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.5"
+    networks:
+      - backend
+
+  # -------------------------------------------------
+  # Centrifugo v6 - live-stream chat fan-out.
+  #
+  # Public port 8000 serves only client WebSocket
+  # connections. The internal port 8001 serves the
+  # HTTP API consumed by api-gateway over the private
+  # network; it is never published to the host.
+  #
+  # All config comes from env so secrets stay in .env.
+  # Channel namespace `live` matches channel names
+  # `live:<stream_uuid>`.
+  # -------------------------------------------------
+  centrifugo:
+    image: centrifugo/centrifugo:v6.10.5
+    container_name: mokibox-centrifugo
+    restart: unless-stopped
+    environment:
+      CENTRIFUGO_HTTP_SERVER_PORT: "8000"
+      CENTRIFUGO_HTTP_SERVER_INTERNAL_PORT: "8001"
+      CENTRIFUGO_HTTP_API_KEY: ${CENTRIFUGO_API_KEY:-}
+      CENTRIFUGO_CLIENT_TOKEN_HMAC_SECRET_KEY: ${CENTRIFUGO_TOKEN_SECRET:-}
+      CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: ${CENTRIFUGO_ALLOWED_ORIGINS:-https://mokibox.my.id https://www.mokibox.my.id https://api.mokibox.my.id}
+      # Per-user connection cap (default 0 = unlimited). Subjects stay stable
+      # across token refreshes (guest_id query param), so this bounds
+      # tab/device storms for logged-in users. Guests can pick their own
+      # guest_id per tab, so they are NOT effectively capped here.
+      CENTRIFUGO_CLIENT_USER_CONNECTION_LIMIT: ${CENTRIFUGO_CONNECTION_LIMIT:-10}
+      CENTRIFUGO_ENGINE_TYPE: redis
+      CENTRIFUGO_ENGINE_REDIS_ADDRESS: redis-centrifugo:6379
+      CENTRIFUGO_ENGINE_REDIS_PASSWORD: ${CENTRIFUGO_REDIS_PASSWORD:-}
+      # Force server-side subscriptions: the browser never subscribes
+      # itself, it only receives the channel embedded in the connection
+      # token. History is bounded and only used for reconnect recovery.
+      CENTRIFUGO_CHANNEL_NAMESPACES: >-
+        [{"name":"live","presence":true,"history_size":100,"history_ttl":"1h","force_recovery":true,"allow_subscribe_for_client":false,"allow_publish_for_client":false,"allow_history_for_client":false,"allow_presence_for_client":false}]
+      CENTRIFUGO_ADMIN_ENABLED: "false"
+      CENTRIFUGO_HEALTH_ENABLED: "true"
+      CENTRIFUGO_LOG_LEVEL: info
+    depends_on:
+      redis-centrifugo:
+        condition: service_healthy
+    expose:
+      - "8000"
+      - "8001"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: "0.5"
+    networks:
+      - backend
+
+  # -------------------------------------------------
   # Tuwunel - Matrix homeserver (E2EE chat)
   #
   # Replaces the legacy Go DM relay. Federation is off:
@@ -271,6 +368,18 @@ services:
       LIVE_TOKEN_TTL:      ${LIVE_TOKEN_TTL:-12h}
       MEDIAMTX_API_URL:    ${MEDIAMTX_API_URL:-http://mediamtx:9997}
       LIVE_AUTH_SECRET:    ${LIVE_AUTH_SECRET:-}
+      # Live chat (Centrifugo). Off by default; enabling requires LIVE_ENABLED
+      # and all Centrifugo secrets below. The browser gets CENTRIFUGO_WS_URL;
+      # the gateway publishes to the private HTTP API on :8001.
+      LIVE_CHAT_ENABLED:        ${LIVE_CHAT_ENABLED:-false}
+      CENTRIFUGO_API_URL:       ${CENTRIFUGO_API_URL:-http://centrifugo:8001}
+      CENTRIFUGO_WS_URL:        ${CENTRIFUGO_WS_URL:-wss://api.mokibox.my.id/centrifugo/connection/websocket}
+      CENTRIFUGO_API_KEY:       ${CENTRIFUGO_API_KEY:-}
+      CENTRIFUGO_TOKEN_SECRET:  ${CENTRIFUGO_TOKEN_SECRET:-}
+      LIVE_CHAT_TOKEN_TTL:      ${LIVE_CHAT_TOKEN_TTL:-2h}
+      LIVE_CHAT_RETENTION:      ${LIVE_CHAT_RETENTION:-168h}
+      LIVE_CHAT_PRESENCE_CACHE_TTL: ${LIVE_CHAT_PRESENCE_CACHE_TTL:-5s}
+      LIVE_CHAT_MODERATOR_USER_IDS: ${LIVE_CHAT_MODERATOR_USER_IDS:-}
       # Fitur A (PR #92): limiter /api/search & /api/feed/home.
       # Kosong -> default di kode (60/120/min; CIDR dev).
       # Prod WAJIB set TRUSTED_PROXY_CIDRS (gateway gw bridge
@@ -287,6 +396,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      centrifugo:
+        condition: service_started
     # Hardening (SEC-02, issue #31). The gateway processes
     # unauthenticated traffic (JWTs, webhooks with HMAC) but
     # never untrusted media, so the sandbox is tight but a

@@ -232,6 +232,14 @@ func main() {
 		AuthVerifier:      verifier,
 		WebhookSigningKey: cfg.ZitadelTargetSigningKey,
 	}
+	if cfg.LiveChatEnabled {
+		chatHandler, err := handlers.NewLiveChatHandler(queries, cfg)
+		if err != nil {
+			slog.Error("api-gateway: build live chat handler", "err", err)
+			os.Exit(1)
+		}
+		deps.LiveChat = chatHandler
+	}
 
 	e := NewRouter(deps)
 	// The cleanup outbox is dispatched even with Marketplace disabled
@@ -256,7 +264,7 @@ func main() {
 			slog.Error("api-gateway: build live janitor handler", "err", err)
 			os.Exit(1)
 		}
-		go runLiveJanitor(ctx, lh, time.Minute)
+		go runLiveJanitor(ctx, lh, deps.LiveChat, time.Minute)
 	}
 
 	srv := &http.Server{

@@ -134,6 +134,23 @@ async function api(path, opts = {}) {
   if (!r.ok) throw apiError(data, r.status);
   return data;
 }
+
+// Public API call that attaches the Bearer token when present. Used by the
+// live-chat token endpoint, which must also work for anonymous viewers.
+async function apiOptional(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers || {});
+  const t = token();
+  if (t) headers["Authorization"] = "Bearer " + t;
+  if (opts.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(opts.json);
+  }
+  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  const text = await r.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!r.ok) throw apiError(data, r.status);
+  return data;
+}
 function requireAuth() {
   if (!token()) { login(); return false; }
   return true;

@@ -21,7 +21,7 @@ bad()  { FAIL=$((FAIL+1)); FAILED+=("$1"); printf '  FAIL  %s\n' "$1"; }
 step() { printf '\n== %s ==\n' "$1"; }
 
 step "gofmt"
-fmt_out=$(gofmt -l $(find . -name '*.go' -not -path './.git/*' -not -path './vendor/*'))
+fmt_out=$(find . \( -path './.git' -o -path './.tools' -o -path './vendor' -o -path './node_modules' \) -prune -o -name '*.go' -print | xargs -r gofmt -l)
 if [ -z "$fmt_out" ]; then ok "gofmt"; else bad "gofmt"; printf '%s\n' "$fmt_out"; fi
 
 step "go build / vet / mod verify"
@@ -56,6 +56,45 @@ if command -v sqlc >/dev/null 2>&1; then
   fi
 else
   echo "  SKIP  sqlc not installed"
+fi
+
+step "live chat smoke (real HTTP + WebSocket)"
+chat_ready=1
+if [ "${LIVE_CHAT_ENABLED:-false}" != "true" ]; then
+  echo "  SKIP  LIVE_CHAT_ENABLED != true"; chat_ready=0
+fi
+if [ "$chat_ready" = 1 ] && ! docker ps --filter name=mokibox-centrifugo --format '{{.Names}}' | grep -q mokibox-centrifugo; then
+  echo "  SKIP  mokibox-centrifugo not running"; chat_ready=0
+fi
+if [ "$chat_ready" = 1 ] && ! docker ps --filter name=mokibox-api-gateway --format '{{.Names}}' | grep -q mokibox-api-gateway; then
+  echo "  SKIP  mokibox-api-gateway not running"; chat_ready=0
+fi
+if [ "$chat_ready" = 1 ]; then
+  chat_host_token=$(bash scripts/local/token.sh test1 MokiTest1-A 2>/tmp/opencode/qc_chat_token.log) || chat_host_token=""
+  chat_viewer_token=$(bash scripts/local/token.sh test2 MokiTest2-B 2>>/tmp/opencode/qc_chat_token.log) || chat_viewer_token=""
+  if [ -z "$chat_host_token" ] || [ -z "$chat_viewer_token" ]; then
+    echo "  SKIP  test1/test2 Zitadel tokens unavailable"; chat_ready=0
+  fi
+fi
+if [ "$chat_ready" = 1 ]; then
+  export SSL_CERT_FILE="$ROOT/deploy/local/certs/ca/rootCA.pem"
+  if SMOKE_CHAT_HOST_TOKEN="$chat_host_token" SMOKE_CHAT_VIEWER_TOKEN="$chat_viewer_token" \
+      SMOKE_CHAT_RETENTION="${SMOKE_CHAT_RETENTION:-1}" \
+      go run ./scripts/smoketest/phase15_live_chat >/tmp/opencode/qc_chat_http.log 2>&1; then
+    ok "live chat HTTP smoke"
+  else
+    bad "live chat HTTP smoke"; tail -30 /tmp/opencode/qc_chat_http.log
+  fi
+  if python3 -c 'import websocket' >/dev/null 2>&1; then
+    if SMOKE_CHAT_HOST_TOKEN="$chat_host_token" SMOKE_CHAT_VIEWER_TOKEN="$chat_viewer_token" \
+        python3 scripts/local/live_chat_ws_probe.py >/tmp/opencode/qc_chat_ws.log 2>&1; then
+      ok "live chat WebSocket probe"
+    else
+      bad "live chat WebSocket probe"; tail -30 /tmp/opencode/qc_chat_ws.log
+    fi
+  else
+    echo "  SKIP  python websocket-client not installed"
+  fi
 fi
 
 step "integration tests (disposable DB mokibox_test)"

@@ -113,6 +113,18 @@ type APIConfig struct {
 	LiveTokenTTL   time.Duration
 	MediaMTXAPIURL string
 	LiveAuthSecret string
+
+	// Live chat (Centrifugo). Routes stay disabled unless both
+	// LIVE_ENABLED and LIVE_CHAT_ENABLED are true.
+	LiveChatEnabled       bool
+	CentrifugoAPIURL      string
+	CentrifugoWSURL       string
+	CentrifugoAPIKey      string
+	CentrifugoTokenSecret string
+	LiveChatTokenTTL      time.Duration
+	LiveChatModeratorIDs  []uuid.UUID
+	LiveChatRetention     time.Duration
+	LiveChatPresenceTTL   time.Duration
 	// Auth-optional endpoint rate limits (Fitur A, K5).
 	// Per-minute refill rates for /api/search and
 	// /api/feed/home; empty or invalid env values fall
@@ -314,6 +326,67 @@ func LoadAPI() (*APIConfig, error) {
 	c.LiveAuthSecret = os.Getenv("LIVE_AUTH_SECRET")
 	if c.LiveEnabled && c.LiveAuthSecret == "" {
 		return nil, fmt.Errorf("LIVE_AUTH_SECRET is required when LIVE_ENABLED=true")
+	}
+
+	liveChatEnabled := false
+	if raw := os.Getenv("LIVE_CHAT_ENABLED"); raw != "" {
+		liveChatEnabled, err = strconv.ParseBool(raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid boolean for LIVE_CHAT_ENABLED=%q: %w", raw, err)
+		}
+	}
+	c.LiveChatEnabled = liveChatEnabled
+	c.CentrifugoAPIURL = strings.TrimRight(strings.TrimSpace(os.Getenv("CENTRIFUGO_API_URL")), "/")
+	if c.CentrifugoAPIURL == "" {
+		c.CentrifugoAPIURL = "http://centrifugo:8001"
+	}
+	c.CentrifugoWSURL = strings.TrimSpace(os.Getenv("CENTRIFUGO_WS_URL"))
+	if c.CentrifugoWSURL == "" {
+		c.CentrifugoWSURL = "wss://api.mokibox.my.id/centrifugo/connection/websocket"
+	}
+	c.CentrifugoAPIKey = strings.TrimSpace(os.Getenv("CENTRIFUGO_API_KEY"))
+	c.CentrifugoTokenSecret = strings.TrimSpace(os.Getenv("CENTRIFUGO_TOKEN_SECRET"))
+	c.LiveChatTokenTTL, err = envDuration("LIVE_CHAT_TOKEN_TTL", 2*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	c.LiveChatRetention, err = envDuration("LIVE_CHAT_RETENTION", 168*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+	c.LiveChatPresenceTTL, err = envDuration("LIVE_CHAT_PRESENCE_CACHE_TTL", 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	c.LiveChatModeratorIDs, err = envUUIDs("LIVE_CHAT_MODERATOR_USER_IDS")
+	if err != nil {
+		return nil, err
+	}
+	if c.LiveChatEnabled {
+		if !c.LiveEnabled {
+			return nil, fmt.Errorf("LIVE_CHAT_ENABLED=true requires LIVE_ENABLED=true")
+		}
+		if err := ValidateCentrifugoHTTPURL(c.CentrifugoAPIURL); err != nil {
+			return nil, fmt.Errorf("CENTRIFUGO_API_URL %w", err)
+		}
+		if err := ValidateCentrifugoWSURL(c.CentrifugoWSURL); err != nil {
+			return nil, fmt.Errorf("CENTRIFUGO_WS_URL %w", err)
+		}
+		if c.CentrifugoAPIKey == "" {
+			return nil, fmt.Errorf("CENTRIFUGO_API_KEY is required when LIVE_CHAT_ENABLED=true")
+		}
+		if len(c.CentrifugoTokenSecret) < 32 {
+			return nil, fmt.Errorf("CENTRIFUGO_TOKEN_SECRET must be at least 32 characters when LIVE_CHAT_ENABLED=true")
+		}
+		if c.LiveChatTokenTTL <= 0 {
+			return nil, fmt.Errorf("LIVE_CHAT_TOKEN_TTL must be > 0 when LIVE_CHAT_ENABLED=true")
+		}
+		if c.LiveChatRetention <= 0 {
+			return nil, fmt.Errorf("LIVE_CHAT_RETENTION must be > 0 when LIVE_CHAT_ENABLED=true")
+		}
+		if c.LiveChatPresenceTTL <= 0 {
+			return nil, fmt.Errorf("LIVE_CHAT_PRESENCE_CACHE_TTL must be > 0 when LIVE_CHAT_ENABLED=true")
+		}
 	}
 	// Fitur A (K5): rate-limit and trusted-proxy config
 	// for /api/search and /api/feed/home. Deliberately
