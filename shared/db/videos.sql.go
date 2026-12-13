@@ -837,6 +837,79 @@ func (q *Queries) ListVideosByUser(ctx context.Context, arg ListVideosByUserPara
 	return items, nil
 }
 
+const listVideosByUserForAdmin = `-- name: ListVideosByUserForAdmin :many
+SELECT
+    v.id, v.user_id, v.title, v.status, v.created_at, v.deleted_at,
+    v.likes_count, v.views_count, v.comments_count
+FROM videos v
+WHERE v.user_id = $1::uuid
+  AND ($2::timestamptz IS NULL
+       OR (v.created_at, v.id) < ($2::timestamptz, $3::uuid))
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT $4
+`
+
+type ListVideosByUserForAdminParams struct {
+	UserID        uuid.UUID     `json:"user_id"`
+	CursorCreated sql.NullTime  `json:"cursor_created"`
+	CursorID      uuid.NullUUID `json:"cursor_id"`
+	PageLimit     int32         `json:"page_limit"`
+}
+
+type ListVideosByUserForAdminRow struct {
+	ID            uuid.UUID      `json:"id"`
+	UserID        uuid.UUID      `json:"user_id"`
+	Title         sql.NullString `json:"title"`
+	Status        string         `json:"status"`
+	CreatedAt     time.Time      `json:"created_at"`
+	DeletedAt     sql.NullTime   `json:"deleted_at"`
+	LikesCount    int32          `json:"likes_count"`
+	ViewsCount    int32          `json:"views_count"`
+	CommentsCount int32          `json:"comments_count"`
+}
+
+// Unfiltered admin listing: every status including DELETED.
+// No visibility/is_active/ban predicates here on purpose; the
+// admin read endpoints are the moderation counterpart to the
+// filtered public queries.
+func (q *Queries) ListVideosByUserForAdmin(ctx context.Context, arg ListVideosByUserForAdminParams) ([]ListVideosByUserForAdminRow, error) {
+	rows, err := q.db.QueryContext(ctx, listVideosByUserForAdmin,
+		arg.UserID,
+		arg.CursorCreated,
+		arg.CursorID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVideosByUserForAdminRow{}
+	for rows.Next() {
+		var i ListVideosByUserForAdminRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Title,
+			&i.Status,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.LikesCount,
+			&i.ViewsCount,
+			&i.CommentsCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVideosEligibleForCleanup = `-- name: ListVideosEligibleForCleanup :many
 SELECT id, user_id, r2_key, hls_prefix, thumbnail_key, download_key
 FROM videos

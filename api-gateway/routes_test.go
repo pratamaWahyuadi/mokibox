@@ -190,6 +190,39 @@ func TestLiveRoutesFollowFeatureFlag(t *testing.T) {
 	}
 }
 
+// TestAdminRoutesUseAdminPrefix pins the admin group prefix. An
+// earlier wiring bug mounted the admin handlers directly on the
+// authenticated /api group, which made DELETE /api/admin/videos/:id
+// collide with (and silently replace) the public owner route.
+func TestAdminRoutesUseAdminPrefix(t *testing.T) {
+	router := newRouteTestRouter(t, false, false)
+	routes := make(map[string]bool)
+	for _, route := range router.Routes() {
+		routes[route.Method+" "+route.Path] = true
+	}
+	want := []struct {
+		method string
+		path   string
+	}{
+		{"DELETE", "/api/admin/videos/:id"},
+		{"DELETE", "/api/admin/comments/:id"},
+		{"GET", "/api/admin/users/:id"},
+		{"GET", "/api/admin/users/:id/videos"},
+		{"GET", "/api/admin/videos/:id"},
+		{"GET", "/api/admin/comments/:id"},
+	}
+	for _, w := range want {
+		key := w.method + " " + w.path
+		if !routes[key] {
+			t.Errorf("admin route %s is not registered", key)
+		}
+	}
+	// The public owner delete must stay on the unprefixed path.
+	if !routes["DELETE /api/videos/:id"] {
+		t.Error("public owner route DELETE /api/videos/:id is missing")
+	}
+}
+
 // TestShareRoutesAcceptGetAndHead pins issue #145: link-preview
 // bots and uptime monitors probe with HEAD, so both share routes
 // must be registered for GET and HEAD.

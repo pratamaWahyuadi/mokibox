@@ -1215,3 +1215,72 @@ akun privat tidak muncul untuk anonim.
 
 `marketplace_cleanup_outbox` juga dipakai hapus akun (artefak `downloads/<video_id>/`).
 Pengirimannya jalan di api-gateway walau `MARKETPLACE_ENABLED=false`.
+
+## Admin role + audit (`feat/admin-role`)
+
+Satu admin permanen, tidak ada API promosi/demosi role. Sumber kebenaran:
+`users.role='admin'` + unique partial index `idx_users_single_admin`
+(migration `023_admin_role.sql`), jadi hanya satu baris `role='admin'` yang
+bisa ada. Admin di-seed manual lewat SQL; user harus login sekali dulu agar
+baris lokalnya sudah dibuat oleh get-or-create.
+
+### Seed admin (sekali per environment)
+
+```sql
+-- Cek dulu baris user-nya ada.
+SELECT id, username, role FROM users WHERE username = '<admin_username>';
+
+-- Promosikan. Unique index menolak jika sudah ada admin lain.
+UPDATE users SET role = 'admin' WHERE username = '<admin_username>';
+```
+
+Recovery jika akun admin lama hilang/tombstoned: turunkan dulu role admin
+lama (`UPDATE users SET role='user' WHERE id='<old_admin_id>';`), baru
+promosikan pengganti. Index sengaja tidak mengecualikan tombstone supaya
+tidak pernah ada dua akun admin aktif sekaligus.
+
+### Endpoint admin
+
+Semua route ada di group `/api/admin` dengan middleware `RequireAdmin`
+(JWT valid + `role='admin'`); non-admin mendapat `403 FORBIDDEN`.
+
+| Method | Path | Deskripsi |
+|--------|------|-----------|
+| DELETE | `/api/admin/videos/:id` | Hapus video siapa pun (tombstone + cleanup R2 24 jam) → 204 |
+| DELETE | `/api/admin/comments/:id` | Hapus komentar + seluruh subtree → 204 |
+| GET | `/api/admin/users/:id` | Profil user unfiltered (termasuk tombstone) + follower/following count |
+| GET | `/api/admin/users/:id/videos` | Semua video user, termasuk status DELETED/PROCESSING/FAILED |
+| GET | `/api/admin/videos/:id` | Detail video unfiltered (termasuk R2/HLS key) |
+| GET | `/api/admin/comments/:id` | Detail komentar unfiltered + author |
+
+Hapus video memakai jalur yang sama dengan owner: `MarkVideoDeleted` lalu
+`cleanup:video` delay 24 jam; jika queue sedang down, tombstone tetap
+tersimpan dan worker melakukan re-enqueue sendiri. Hapus komentar berjalan
+dalam satu transaksi bersama penurunan `videos.comments_count` dan audit.
+
+### Audit log
+
+`admin_audit_log` menyimpan `actor_user_id` (nullable untuk aksi sistem),
+`actor_type` (`admin`/`system`), `action` (`video.delete`,
+`comment.delete`), `target_type`, `target_id`, dan `metadata` JSONB
+(owner/video/subtree). Mutasi dan audit commit bersama; kegagalan audit
+membatalkan aksi agar tidak ada delete tanpa jejak.
+
+### Moderasi live chat
+
+`roleFor` mengembalikan `moderator` dan `canModerate` selalu true untuk
+admin, sehingga admin bisa hapus pesan dan ban/unban chat di stream mana
+pun tanpa menjadi host. Pesan admin tidak pernah dilabeli `host`.
+
+### Client-facing
+
+`GET /api/users/me` mengembalikan `is_admin` supaya UI bisa menampilkan
+menu admin. `DELETE /api/users/me` menolak admin dengan `403 FORBIDDEN`
+agar satu-satunya akun admin tidak bisa terkunci lewat API.
+
+### Deploy
+
+1. Terapkan `migrations/023_admin_role.sql` sebelum roll gateway.
+2. Login sebagai calon admin sekali, lalu jalankan seed SQL di atas.
+3. Verifikasi `GET /api/users/me` → `is_admin: true`; akun non-admin `false`.
+4. Smoke test endpoint admin dan cek baris baru di `admin_audit_log`.

@@ -847,6 +847,11 @@ func (h *LiveChatHandler) roleFor(user *db.User, stream db.LiveStream) string {
 	if user == nil {
 		return "viewer"
 	}
+	// The permanent admin moderates every stream and is
+	// labelled as a moderator in chat, never as the host.
+	if middleware.IsAdmin(user) {
+		return "moderator"
+	}
 	if user.ID == stream.HostUserID {
 		return "host"
 	}
@@ -859,6 +864,9 @@ func (h *LiveChatHandler) roleFor(user *db.User, stream db.LiveStream) string {
 func (h *LiveChatHandler) canModerate(user *db.User, stream db.LiveStream) bool {
 	if user == nil {
 		return false
+	}
+	if middleware.IsAdmin(user) {
+		return true
 	}
 	if user.ID == stream.HostUserID {
 		return true

@@ -1,0 +1,411 @@
+package handlers
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
+	"github.com/labstack/echo/v4"
+
+	"github.com/pratamaWahyuadi/mokibox/api-gateway/middleware"
+	"github.com/pratamaWahyuadi/mokibox/shared"
+	"github.com/pratamaWahyuadi/mokibox/shared/db"
+)
+
+// ---------------------------------------------------------------------------
+// Admin handler test doubles.
+// ---------------------------------------------------------------------------
+
+type adminReadFake struct {
+	video       db.Video
+	videoErr    error
+	comment     db.GetCommentByIDRow
+	commentErr  error
+	user        db.GetUserProfileWithStatsRow
+	userErr     error
+	videos      []db.ListVideosByUserForAdminRow
+	videosErr   error
+	lastListArg db.ListVideosByUserForAdminParams
+}
+
+func (f *adminReadFake) GetVideoByID(context.Context, uuid.UUID) (db.Video, error) {
+	if f.videoErr != nil {
+		return db.Video{}, f.videoErr
+	}
+	return f.video, nil
+}
+
+func (f *adminReadFake) GetCommentByID(context.Context, uuid.UUID) (db.GetCommentByIDRow, error) {
+	if f.commentErr != nil {
+		return db.GetCommentByIDRow{}, f.commentErr
+	}
+	return f.comment, nil
+}
+
+func (f *adminReadFake) GetUserProfileWithStats(context.Context, db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error) {
+	if f.userErr != nil {
+		return db.GetUserProfileWithStatsRow{}, f.userErr
+	}
+	return f.user, nil
+}
+
+func (f *adminReadFake) ListVideosByUserForAdmin(_ context.Context, arg db.ListVideosByUserForAdminParams) ([]db.ListVideosByUserForAdminRow, error) {
+	f.lastListArg = arg
+	if f.videosErr != nil {
+		return nil, f.videosErr
+	}
+	return f.videos, nil
+}
+
+type adminTxFake struct {
+	markDeletedFn func(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
+	countFn       func(ctx context.Context, id uuid.UUID) (int32, error)
+	deleteFn      func(ctx context.Context, id uuid.UUID) error
+	decrementFn   func(ctx context.Context, arg db.DecrementCommentsCountByParams) error
+	auditFn       func(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
+
+	markDeletedArgs *db.MarkVideoDeletedParams
+	deletedComment  *uuid.UUID
+	decrementArgs   *db.DecrementCommentsCountByParams
+	audits          []db.InsertAdminAuditParams
+}
+
+func (f *adminTxFake) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error) {
+	f.markDeletedArgs = &arg
+	if f.markDeletedFn != nil {
+		return f.markDeletedFn(ctx, arg)
+	}
+	return db.Video{ID: arg.ID, UserID: arg.UserID, Status: "DELETED"}, nil
+}
+
+func (f *adminTxFake) CountCommentSubtree(ctx context.Context, id uuid.UUID) (int32, error) {
+	if f.countFn != nil {
+		return f.countFn(ctx, id)
+	}
+	return 1, nil
+}
+
+func (f *adminTxFake) DeleteCommentByID(ctx context.Context, id uuid.UUID) error {
+	f.deletedComment = &id
+	if f.deleteFn != nil {
+		return f.deleteFn(ctx, id)
+	}
+	return nil
+}
+
+func (f *adminTxFake) DecrementCommentsCountBy(ctx context.Context, arg db.DecrementCommentsCountByParams) error {
+	f.decrementArgs = &arg
+	if f.decrementFn != nil {
+		return f.decrementFn(ctx, arg)
+	}
+	return nil
+}
+
+func (f *adminTxFake) InsertAdminAudit(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error) {
+	f.audits = append(f.audits, arg)
+	if f.auditFn != nil {
+		return f.auditFn(ctx, arg)
+	}
+	return db.AdminAuditLog{}, nil
+}
+
+type adminRunnerFake struct{ tx *adminTxFake }
+
+func (r adminRunnerFake) Run(ctx context.Context, fn func(adminTxStore) error) error {
+	return fn(r.tx)
+}
+
+type adminQueueFake struct {
+	cleanup []shared.CleanupVideoPayload
+}
+
+func (q *adminQueueFake) EnqueueTranscode(shared.TranscodeVideoPayload) (*asynq.TaskInfo, error) {
+	return nil, nil
+}
+
+func (q *adminQueueFake) EnqueueCleanupObjects(shared.CleanupObjectsPayload) (*asynq.TaskInfo, error) {
+	return nil, nil
+}
+
+func (q *adminQueueFake) EnqueueCleanupVideo(payload shared.CleanupVideoPayload, _ time.Duration) (*asynq.TaskInfo, error) {
+	q.cleanup = append(q.cleanup, payload)
+	return nil, nil
+}
+
+func adminUser() db.User {
+	return db.User{ID: uuid.New(), Username: "admin", Role: "admin", IsActive: true}
+}
+
+func newAdminTestEcho(user db.User, method, path string, handler echo.HandlerFunc, withAdmin bool) *echo.Echo {
+	e := echo.New()
+	e.Use(middleware.Authenticate(middleware.AuthenticateConfig{
+		Verifier: testVerifier{sub: "test-sub"},
+		Queries:  testUserStore{user: user},
+	}))
+	if withAdmin {
+		e.Add(method, path, handler, middleware.RequireAdmin())
+	} else {
+		e.Add(method, path, handler)
+	}
+	return e
+}
+
+// ---------------------------------------------------------------------------
+// Tests.
+// ---------------------------------------------------------------------------
+
+func TestAdminEndpointsRejectNonAdmin(t *testing.T) {
+	viewer := db.User{ID: uuid.New(), Username: "viewer", Role: "user", IsActive: true}
+	h := newAdminHandlerForTest(&adminReadFake{}, adminRunnerFake{tx: &adminTxFake{}}, &adminQueueFake{})
+	e := newAdminTestEcho(viewer, http.MethodDelete, "/api/admin/videos/:id", h.DeleteVideo, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/videos/"+uuid.NewString(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminDeleteVideoTombstonesAuditsAndEnqueuesCleanup(t *testing.T) {
+	admin := adminUser()
+	ownerID := uuid.New()
+	videoID := uuid.New()
+	store := &adminReadFake{video: db.Video{ID: videoID, UserID: ownerID, Status: "READY"}}
+	tx := &adminTxFake{}
+	queue := &adminQueueFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, queue)
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/admin/videos/:id", h.DeleteVideo, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/videos/"+videoID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.markDeletedArgs == nil || tx.markDeletedArgs.ID != videoID || tx.markDeletedArgs.UserID != ownerID {
+		t.Fatalf("MarkVideoDeleted args = %+v, want id=%s owner=%s", tx.markDeletedArgs, videoID, ownerID)
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "video.delete" {
+		t.Fatalf("audits = %+v, want one video.delete", tx.audits)
+	}
+	if len(queue.cleanup) != 1 || queue.cleanup[0].VideoID != videoID.String() {
+		t.Fatalf("cleanup payloads = %+v, want video %s", queue.cleanup, videoID)
+	}
+}
+
+func TestAdminDeleteVideoAlreadyDeletedIsIdempotent(t *testing.T) {
+	admin := adminUser()
+	videoID := uuid.New()
+	store := &adminReadFake{video: db.Video{ID: videoID, UserID: uuid.New(), Status: "DELETED"}}
+	tx := &adminTxFake{}
+	queue := &adminQueueFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, queue)
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/admin/videos/:id", h.DeleteVideo, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/videos/"+videoID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
+	if tx.markDeletedArgs != nil {
+		t.Fatalf("MarkVideoDeleted must not run for an already-deleted video")
+	}
+	if len(queue.cleanup) != 0 {
+		t.Fatalf("cleanup must not be re-enqueued, got %+v", queue.cleanup)
+	}
+}
+
+func TestAdminDeleteCommentDecrementsSubtreeAndAudits(t *testing.T) {
+	admin := adminUser()
+	commentID := uuid.New()
+	videoID := uuid.New()
+	authorID := uuid.New()
+	store := &adminReadFake{comment: db.GetCommentByIDRow{
+		ID: commentID, VideoID: videoID, UserID: authorID, Content: "spam",
+	}}
+	tx := &adminTxFake{countFn: func(context.Context, uuid.UUID) (int32, error) { return 3, nil }}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/admin/comments/:id", h.DeleteComment, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/comments/"+commentID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.deletedComment == nil || *tx.deletedComment != commentID {
+		t.Fatalf("DeleteCommentByID called with %v, want %s", tx.deletedComment, commentID)
+	}
+	if tx.decrementArgs == nil || tx.decrementArgs.ID != videoID || tx.decrementArgs.CommentsCount != 3 {
+		t.Fatalf("DecrementCommentsCountBy args = %+v, want video=%s count=3", tx.decrementArgs, videoID)
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "comment.delete" {
+		t.Fatalf("audits = %+v, want one comment.delete", tx.audits)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(tx.audits[0].Metadata, &meta); err != nil {
+		t.Fatalf("audit metadata is not JSON: %v", err)
+	}
+	if meta["subtree_size"].(float64) != 3 {
+		t.Fatalf("audit subtree_size = %v, want 3", meta["subtree_size"])
+	}
+}
+
+func TestAdminGetUserReturnsTombstonedRowAndRole(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	deletedAt := time.Now().Add(-time.Hour)
+	store := &adminReadFake{user: db.GetUserProfileWithStatsRow{
+		ID: targetID, ZitadelID: "zitadel-1", Username: "gone",
+		IsActive: false, Role: "user", DeletedAt: sql.NullTime{Time: deletedAt, Valid: true},
+		CreatedAt: time.Now(), FollowerCount: 2, FollowingCount: 4,
+	}}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: &adminTxFake{}}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodGet, "/api/admin/users/:id", h.GetUser, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/users/"+targetID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data AdminUserProfileResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.IsActive || env.Data.Role != "user" || env.Data.DeletedAt == nil {
+		t.Fatalf("unexpected admin user payload: %+v", env.Data)
+	}
+	if env.Data.FollowerCount != 2 || env.Data.FollowingCount != 4 {
+		t.Fatalf("counts = %d/%d, want 2/4", env.Data.FollowerCount, env.Data.FollowingCount)
+	}
+}
+
+func TestAdminGetUserVideosIncludesDeletedRows(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	deletedAt := time.Now().Add(-time.Hour)
+	store := &adminReadFake{
+		user: db.GetUserProfileWithStatsRow{ID: targetID, Username: "target", Role: "user", IsActive: true},
+		videos: []db.ListVideosByUserForAdminRow{{
+			ID: uuid.New(), UserID: targetID, Status: "DELETED",
+			DeletedAt: sql.NullTime{Time: deletedAt, Valid: true}, CreatedAt: time.Now(),
+		}},
+	}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: &adminTxFake{}}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodGet, "/api/admin/users/:id/videos", h.GetUserVideos, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/users/"+targetID.String()+"/videos", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data []AdminUserVideoItem `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(env.Data) != 1 || env.Data[0].Status != "DELETED" || env.Data[0].DeletedAt == nil {
+		t.Fatalf("deleted row missing from admin list: %+v", env.Data)
+	}
+	if store.lastListArg.UserID != targetID {
+		t.Fatalf("query user = %s, want %s", store.lastListArg.UserID, targetID)
+	}
+}
+
+func TestAdminGetVideoAndCommentAreUnfiltered(t *testing.T) {
+	admin := adminUser()
+	videoID := uuid.New()
+	commentID := uuid.New()
+	store := &adminReadFake{
+		video: db.Video{ID: videoID, UserID: uuid.New(), Status: "FAILED", R2Key: "videos/a.mp4"},
+		comment: db.GetCommentByIDRow{
+			ID: commentID, VideoID: videoID, UserID: uuid.New(), Content: "x",
+			Username: "author", DisplayName: sql.NullString{String: "Author", Valid: true},
+		},
+	}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: &adminTxFake{}}, &adminQueueFake{})
+
+	e := newAdminTestEcho(admin, http.MethodGet, "/api/admin/videos/:id", h.GetVideo, true)
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/videos/"+videoID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("video status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var videoEnv struct {
+		Data AdminVideoDetailResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &videoEnv); err != nil {
+		t.Fatalf("decode video: %v", err)
+	}
+	if videoEnv.Data.Status != "FAILED" || videoEnv.Data.R2Key != "videos/a.mp4" {
+		t.Fatalf("unexpected video payload: %+v", videoEnv.Data)
+	}
+
+	e = newAdminTestEcho(admin, http.MethodGet, "/api/admin/comments/:id", h.GetComment, true)
+	req = httptest.NewRequest(http.MethodGet, "/api/admin/comments/"+commentID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("comment status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var commentEnv struct {
+		Data AdminCommentDetailResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &commentEnv); err != nil {
+		t.Fatalf("decode comment: %v", err)
+	}
+	if commentEnv.Data.Username != "author" {
+		t.Fatalf("unexpected comment payload: %+v", commentEnv.Data)
+	}
+}
+
+// panicAccountRunner ensures the self-delete guard rejects an admin
+// before any cascade dependency is touched.
+type panicAccountRunner struct{}
+
+func (panicAccountRunner) Run(context.Context, func(accountTxStore) error) error {
+	panic("admin self-delete must not enter the account deletion transaction")
+}
+
+func TestAdminCannotDeleteOwnAccountViaAPI(t *testing.T) {
+	admin := adminUser()
+	h := &AccountHandler{Run: panicAccountRunner{}, Queue: &adminQueueFake{}}
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/users/me", h.DeleteMe, false)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/users/me", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("admin self-delete status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+}

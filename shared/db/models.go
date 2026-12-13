@@ -12,6 +12,17 @@ import (
 	"github.com/google/uuid"
 )
 
+type AdminAuditLog struct {
+	ID          uuid.UUID       `json:"id"`
+	ActorUserID uuid.NullUUID   `json:"actor_user_id"`
+	ActorType   string          `json:"actor_type"`
+	Action      string          `json:"action"`
+	TargetType  sql.NullString  `json:"target_type"`
+	TargetID    uuid.NullUUID   `json:"target_id"`
+	Metadata    json.RawMessage `json:"metadata"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
 type Comment struct {
 	ID        uuid.UUID     `json:"id"`
 	VideoID   uuid.UUID     `json:"video_id"`
@@ -236,6 +247,7 @@ type User struct {
 	PendingAvatarExpiresAt sql.NullTime   `json:"pending_avatar_expires_at"`
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
 	DefaultAllowDownload   bool           `json:"default_allow_download"`
+	Role                   string         `json:"role"`
 }
 
 type Video struct {

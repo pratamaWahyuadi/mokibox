@@ -196,3 +196,48 @@ Perhatikan kapasitas volume `liverecordings`; retensi default 24 jam.
 - Backup database dan volume sebelum upgrade berikutnya.
 
 Tidak ada perubahan GitHub/VPS yang dilakukan dari sesi perbaikan lokal ini.
+
+## 9. Verifikasi admin role (`feat/admin-role`)
+
+1. Terapkan migrasi sebelum roll gateway:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox \
+     -v ON_ERROR_STOP=1 < migrations/023_admin_role.sql
+   ```
+
+2. Pastikan hanya satu admin dan seed sudah benar:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "SELECT id, username, role FROM users WHERE role = 'admin';"
+   ```
+
+   User harus sudah login sekali sebelum `UPDATE ... SET role='admin'`.
+   Jika unique index menolak, berarti sudah ada admin lain; turunkan role
+   admin lama dulu, jangan hapus barisnya.
+
+3. Login sebagai admin di Swagger (`/api/docs/`) lalu cek:
+
+   - `GET /api/users/me` → `"is_admin": true`.
+   - `GET /api/admin/users/<user_id>` → profil unfiltered.
+   - `GET /api/admin/users/<user_id>/videos` → termasuk video non-READY.
+   - `GET /api/admin/videos/<video_id>` dan
+     `GET /api/admin/comments/<comment_id>` → detail unfiltered.
+   - `DELETE /api/admin/videos/<video_id>` dan
+     `DELETE /api/admin/comments/<comment_id>` → 204.
+   - `DELETE /api/users/me` sebagai admin → 403 (guard anti-lockout).
+
+4. Login sebagai user biasa: semua `/api/admin/*` harus 403 `FORBIDDEN`.
+
+5. Cek audit:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "SELECT action, target_type, target_id, actor_type, created_at
+        FROM admin_audit_log ORDER BY created_at DESC LIMIT 10;"
+   ```
+
+6. Moderasi chat: sebagai admin, hapus pesan di stream mana pun
+   (`DELETE /api/live/streams/<id>/chat/messages/<msg_id>`) tanpa menjadi
+   host/moderator. Role pesan admin harus `moderator`, bukan `host`.

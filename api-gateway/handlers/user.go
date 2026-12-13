@@ -121,10 +121,13 @@ type userProfileResponse struct {
 // userProfileResponse, so other viewers never see
 // username_changed_at (the cooldown timestamp is private
 // state; it also leaks the account's recent username-change
-// activity if exposed publicly).
+// activity if exposed publicly). IsAdmin is added so the client
+// knows when to show admin menus; the role itself is never
+// mutable through the API.
 type selfUserProfileResponse struct {
 	userProfileResponse
 	UsernameChangedAt *string `json:"username_changed_at"`
+	IsAdmin           bool    `json:"is_admin"`
 }
 
 // reservedUsernames are rejected as new usernames (K5,
@@ -221,6 +224,7 @@ func selfProfileFromDB(ctx context.Context, r2 r2ObjectStore, cfg *shared.APICon
 		v := rfc3339(u.UsernameChangedAt.Time)
 		out.UsernameChangedAt = &v
 	}
+	out.IsAdmin = middleware.IsAdmin(&u)
 	return out, nil
 }
 

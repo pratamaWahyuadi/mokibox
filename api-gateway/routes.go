@@ -60,6 +60,12 @@
 //   - GET  /api/notifications                (auth)
 //   - PUT  /api/notifications/read-all       (auth)
 //   - DELETE /api/users/me                   (auth)
+//   - DELETE /api/admin/videos/:id           (auth, admin only)
+//   - DELETE /api/admin/comments/:id         (auth, admin only)
+//   - GET  /api/admin/users/:id              (auth, admin only)
+//   - GET  /api/admin/users/:id/videos       (auth, admin only)
+//   - GET  /api/admin/videos/:id             (auth, admin only)
+//   - GET  /api/admin/comments/:id           (auth, admin only)
 //   - /api/marketplace/*                      (auth; MARKETPLACE_ENABLED)
 //   - POST /api/chat/token                   (auth; CHAT_JWT_SECRET set)
 //   - POST /api/dm/device                    (auth + feature flag)
@@ -540,6 +546,23 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewAccountHandler: %v", err))
 	}
 	api.DELETE("/users/me", ah.DeleteMe)
+
+	// Admin moderation surface. Single permanent admin only:
+	// users.role='admin' is seeded manually (migration
+	// 023_admin_role.sql) and there is no API to change roles.
+	// The group prefix is /admin on purpose so these routes can
+	// never shadow the public /api/videos/:id et al. handlers.
+	adminH, err := handlers.NewAdminHandler(d.Queries, d.DB, handlers.NewTaskEnqueuer(d.Queue))
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewAdminHandler: %v", err))
+	}
+	adminAPI := api.Group("/admin", middleware.RequireAdmin())
+	adminAPI.DELETE("/videos/:id", adminH.DeleteVideo)
+	adminAPI.DELETE("/comments/:id", adminH.DeleteComment)
+	adminAPI.GET("/users/:id", adminH.GetUser)
+	adminAPI.GET("/users/:id/videos", adminH.GetUserVideos)
+	adminAPI.GET("/videos/:id", adminH.GetVideo)
+	adminAPI.GET("/comments/:id", adminH.GetComment)
 
 	marketplaceEnabled := d.Cfg != nil && d.Cfg.MarketplaceEnabled
 	if marketplaceEnabled {

@@ -84,7 +84,7 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (zitadel_id, username, display_name)
 VALUES ($1, $2, $3)
 ON CONFLICT (zitadel_id) DO NOTHING
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
 `
 
 type CreateUserParams struct {
@@ -114,6 +114,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 	)
 	return i, err
 }
@@ -123,7 +124,7 @@ UPDATE users
 SET is_active  = FALSE,
     deleted_at = COALESCE(deleted_at, NOW())
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
 `
 
 // Triggered by webhook event user.deactivated.
@@ -146,6 +147,7 @@ func (q *Queries) DeactivateUser(ctx context.Context, id uuid.UUID) (User, error
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 	)
 	return i, err
 }
@@ -170,7 +172,7 @@ func (q *Queries) GetUserAvatarKeys(ctx context.Context, id uuid.UUID) (GetUserA
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
 FROM users
 WHERE users.id = $1
 LIMIT 1
@@ -195,13 +197,14 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 	)
 	return i, err
 }
 
 const getUserByZitadelID = `-- name: GetUserByZitadelID :one
 
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
 FROM users
 WHERE zitadel_id = $1
 LIMIT 1
@@ -235,13 +238,14 @@ func (q *Queries) GetUserByZitadelID(ctx context.Context, zitadelID string) (Use
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 	)
 	return i, err
 }
 
 const getUserProfileWithStats = `-- name: GetUserProfileWithStats :one
 SELECT
-    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at, u.default_allow_download,
+    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at, u.default_allow_download, u.role,
     (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS follower_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
     EXISTS (
@@ -275,6 +279,7 @@ type GetUserProfileWithStatsRow struct {
 	PendingAvatarExpiresAt sql.NullTime   `json:"pending_avatar_expires_at"`
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
 	DefaultAllowDownload   bool           `json:"default_allow_download"`
+	Role                   string         `json:"role"`
 	FollowerCount          int64          `json:"follower_count"`
 	FollowingCount         int64          `json:"following_count"`
 	IsFollowing            bool           `json:"is_following"`
@@ -303,6 +308,7 @@ func (q *Queries) GetUserProfileWithStats(ctx context.Context, arg GetUserProfil
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 		&i.FollowerCount,
 		&i.FollowingCount,
 		&i.IsFollowing,
@@ -432,7 +438,7 @@ SET is_active     = FALSE,
     pending_avatar_key = NULL,
     pending_avatar_expires_at = NULL
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
 `
 
 // Triggered by user.removed. Username is replaced with a
@@ -457,6 +463,7 @@ func (q *Queries) TombstoneUser(ctx context.Context, id uuid.UUID) (User, error)
 		&i.PendingAvatarExpiresAt,
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
+		&i.Role,
 	)
 	return i, err
 }

@@ -133,6 +133,21 @@ WHERE v.user_id = $1
 ORDER BY v.created_at DESC, v.id DESC
 LIMIT sqlc.arg('page_limit');
 
+-- name: ListVideosByUserForAdmin :many
+-- Unfiltered admin listing: every status including DELETED.
+-- No visibility/is_active/ban predicates here on purpose; the
+-- admin read endpoints are the moderation counterpart to the
+-- filtered public queries.
+SELECT
+    v.id, v.user_id, v.title, v.status, v.created_at, v.deleted_at,
+    v.likes_count, v.views_count, v.comments_count
+FROM videos v
+WHERE v.user_id = sqlc.arg('user_id')::uuid
+  AND (sqlc.narg('cursor_created')::timestamptz IS NULL
+       OR (v.created_at, v.id) < (sqlc.narg('cursor_created')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY v.created_at DESC, v.id DESC
+LIMIT sqlc.arg('page_limit');
+
 -- name: ListFeedVideos :many
 -- FR-FEED-01: status=READY, owner active, exclude self
 -- (only when a viewer is present), include public accounts
