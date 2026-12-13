@@ -150,6 +150,15 @@ func (h *AccountHandler) DeleteMe(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
+	// The single permanent admin is seeded manually (role='admin')
+	// and the unique partial index blocks a replacement while the
+	// old row still exists. Allowing self-deletion here would
+	// permanently lock the deployment out of admin access, so the
+	// API refuses it; a human with DB access must demote the row
+	// before promoting a replacement.
+	if middleware.IsAdmin(user) {
+		return shared.RespondError(c, shared.Wrap(shared.ErrForbidden, "admin account cannot be deleted via API"))
+	}
 	ctx := c.Request().Context()
 
 	if h.Live != nil {

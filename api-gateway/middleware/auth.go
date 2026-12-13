@@ -431,3 +431,31 @@ func zitadelFromIssuerURL(issuerURL string) (*zitadel.Zitadel, error) {
 		return nil, fmt.Errorf("unsupported issuer url scheme %q (want http or https): %s", u.Scheme, issuerURL)
 	}
 }
+
+// IsAdmin reports whether the resolved user holds the permanent
+// admin role. Role mutation is deliberately not exposed over the
+// API; the single admin row is seeded manually (migration
+// 023_admin_role.sql documents the unique partial index).
+func IsAdmin(user *db.User) bool {
+	return user != nil && user.Role == "admin"
+}
+
+// RequireAdmin rejects requests from any user that is not the
+// permanent admin. It must run after Authenticate so the resolved
+// *db.User is already on the Echo context; a missing user is a
+// wiring error and produces 401 rather than relying on the
+// handler's own checks.
+func RequireAdmin() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			user, ok := UserFromContext(c)
+			if !ok || user == nil {
+				return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
+			}
+			if !IsAdmin(user) {
+				return shared.RespondError(c, shared.Wrap(shared.ErrForbidden, "admin access required"))
+			}
+			return next(c)
+		}
+	}
+}
