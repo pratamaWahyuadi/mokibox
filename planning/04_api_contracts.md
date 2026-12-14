@@ -840,7 +840,7 @@ Halaman **Open Graph** publik untuk pratinjau tautan (issue #120). Bukan endpoin
 
 ### `GET /v/:id/thumbnail`
 
-Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=3600` (tanpa `immutable`, agar video yang menjadi privat/dihapus tidak tersaji lama dari cache) dengan `ETag` kuat; `HEAD` didukung pada `/v/:id` dan `/v/:id/thumbnail`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
+Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=60` (pendek dan tanpa `immutable`: proxy cache di edge mematuhinya, sehingga video yang menjadi privat/dihapus hilang dalam 60 detik) dengan `ETag` kuat; `HEAD` didukung pada `/v/:id` dan `/v/:id/thumbnail`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
 
 ---
 
@@ -885,6 +885,8 @@ Response `200 OK`:
 ```
 
 Error: `400` (UUID invalid), `401`, `403 DOWNLOAD_DISABLED`, `404`, `409 DOWNLOAD_NOT_READY`, `429`, `500`.
+
+`404` juga berlaku untuk video `DELETED`, termasuk bagi pemiliknya. `429` memuat header `Retry-After` (detik). Limit: 20/jam, burst 5 per user; respons 403/404/409 ikut memakai token.
 
 ---
 

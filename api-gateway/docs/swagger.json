@@ -3930,7 +3930,7 @@
         ],
         "operationId": "getVideoShareThumbnail",
         "summary": "Stable thumbnail for the Open Graph preview.",
-        "description": "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never see an expiring R2 signature. Same visibility rule as /v/:id. Cache-Control: public, max-age=3600 (not immutable) with a strong ETag.",
+        "description": "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never see an expiring R2 signature. Same visibility rule as /v/:id. Cache-Control: public, max-age=60 (not immutable) with a strong ETag.",
         "parameters": [
           {
             "$ref": "#/components/parameters/VideoId"

@@ -34,7 +34,7 @@ Backend-only; tidak ada migrasi DB, tidak ada dependensi baru.
   `<PUBLIC_APP_URL>/v/<id>`; crawler tetap mendapat metadata.
 - Cache: anonymous detail `public, max-age=60` + `Vary: Authorization`;
   login `private, no-store`; error & 404 `no-store`; thumbnail
-  `max-age=3600` (tanpa `immutable`, #144) + ETag; HEAD didukung (#145).
+  `max-age=60` (tanpa `immutable`, #144/#149; edge aaPanel punya proxy cache) + ETag; HEAD didukung (#145).
 - **Env baru (opsional di `.env`):** `PUBLIC_WEB_URL`, `PUBLIC_APP_URL`
   (keduanya sudah diteruskan `docker-compose.yml`; kosong = fallback aman).
 - **Wajib di edge prod:** selain `/api/`, vhost `api.mokibox.my.id` harus

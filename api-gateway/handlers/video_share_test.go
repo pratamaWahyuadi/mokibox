@@ -412,7 +412,7 @@ func TestShareThumbnail_StreamsStableImage(t *testing.T) {
 	if ct := rec.Header().Get(echo.HeaderContentType); !strings.HasPrefix(ct, "image/") {
 		t.Errorf("content-type = %q", ct)
 	}
-	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=3600" {
+	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=60" {
 		t.Errorf("cache-control = %q", cc)
 	}
 	etag := rec.Header().Get("ETag")

@@ -39,6 +39,8 @@ package middleware
 import (
 	"errors"
 	"log/slog"
+	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -99,6 +101,13 @@ func newRateLimiterStore(r rate.Limit, burst int, ttl time.Duration) *rateLimite
 // false when the bucket is empty; the caller responds
 // with 429.
 func (s *rateLimiterStore) allow(identity string) bool {
+	ok, _ := s.take(identity)
+	return ok
+}
+
+// take is allow plus, on refusal, the time until the next token
+// is available so the caller can send Retry-After.
+func (s *rateLimiterStore) take(identity string) (bool, time.Duration) {
 	for {
 		v, ok := s.m.Load(identity)
 		if !ok {
@@ -119,8 +128,13 @@ func (s *rateLimiterStore) allow(identity string) bool {
 		now := time.Now()
 		entry.lastSeen = now
 		allowed := entry.limiter.AllowN(now, 1)
+		var wait time.Duration
+		if !allowed {
+			missing := 1 - entry.limiter.TokensAt(now)
+			wait = time.Duration(missing / float64(s.rate) * float64(time.Second))
+		}
 		entry.mu.Unlock()
-		return allowed
+		return allowed, wait
 	}
 }
 
@@ -226,6 +240,16 @@ type errRateLimit string
 
 func (e errRateLimit) Error() string { return string(e) }
 
+// setRetryAfter writes the header in whole seconds, rounded up
+// and never below 1 so clients do not retry immediately.
+func setRetryAfter(c echo.Context, wait time.Duration) {
+	seconds := int64(math.Ceil(wait.Seconds()))
+	if seconds < 1 {
+		seconds = 1
+	}
+	c.Response().Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
 // NewRateLimitAuth returns an Echo middleware that
 // enforces a per-user token-bucket rate limit. It MUST
 // be installed AFTER Authenticate in the chain so the
@@ -276,7 +300,8 @@ func NewRateLimitAuthWithKey(cfg RateLimitConfig, keyFunc rateLimitKeyFunc) (ech
 			if err != nil {
 				return shared.RespondError(c, err)
 			}
-			if !store.allow(key) {
+			if ok, wait := store.take(key); !ok {
+				setRetryAfter(c, wait)
 				return shared.RespondError(c, shared.Wrap(shared.ErrRateLimited, "rate limit exceeded"))
 			}
 			return next(c)
@@ -315,7 +340,8 @@ func NewRateLimitWebhook(cfg RateLimitConfig) (echo.MiddlewareFunc, error) {
 				// bypass the limit.
 				return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "rate limit requires source IP"))
 			}
-			if !store.allow(ip) {
+			if ok, wait := store.take(ip); !ok {
+				setRetryAfter(c, wait)
 				return shared.RespondError(c, shared.Wrap(shared.ErrRateLimited, "per-IP rate limit exceeded"))
 			}
 			return next(c)
