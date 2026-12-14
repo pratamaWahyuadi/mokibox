@@ -18,6 +18,7 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -26,6 +27,8 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"image"
+	_ "image/jpeg" // register the thumbnail format for DecodeConfig
 	"log/slog"
 	"net/http"
 	"strings"
@@ -76,7 +79,8 @@ func (h *VideoHandler) SharePage(c echo.Context) error {
 		return shareServiceUnavailable(c)
 	}
 
-	body := h.renderShareHTML(videoID, row)
+	width, height := h.shareThumbnailSize(c.Request().Context(), row)
+	body := h.renderShareHTML(videoID, row, width, height)
 	c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=60")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.HTMLBlob(http.StatusOK, body)
@@ -171,11 +175,31 @@ func (h *VideoHandler) loadShareableVideo(ctx context.Context, videoID uuid.UUID
 	return row, nil
 }
 
+// shareThumbnailSize reads the thumbnail's pixel size for
+// og:image:width/height (#146). Dimensions are not stored in the
+// database, so they come from the image header. They are a crawler
+// hint only: any failure returns zeros and the page omits the tags.
+func (h *VideoHandler) shareThumbnailSize(ctx context.Context, row db.GetVideoDetailRow) (int, int) {
+	if !row.ThumbnailKey.Valid || strings.TrimSpace(row.ThumbnailKey.String) == "" {
+		return 0, 0
+	}
+	body, err := h.R2.GetObject(ctx, row.ThumbnailKey.String, shareThumbnailMaxBytes)
+	if err != nil {
+		slog.Warn("read share thumbnail size failed", "err", err, "video_id", row.ID)
+		return 0, 0
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil {
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}
+
 // renderShareHTML builds the escaped Open Graph document.
 // Every user-controlled field goes through html.EscapeString;
 // the canonical/thumbnail origins come from config, never
 // from the request Host header.
-func (h *VideoHandler) renderShareHTML(videoID uuid.UUID, row db.GetVideoDetailRow) []byte {
+func (h *VideoHandler) renderShareHTML(videoID uuid.UUID, row db.GetVideoDetailRow, thumbWidth, thumbHeight int) []byte {
 	base := publicWebBaseURL(h.Cfg)
 	canonical := fmt.Sprintf("%s/v/%s", base, videoID.String())
 
@@ -208,6 +232,11 @@ func (h *VideoHandler) renderShareHTML(videoID uuid.UUID, row db.GetVideoDetailR
 <meta property="og:image:alt" content="%s">
 <meta name="twitter:image" content="%s">
 `, escapedThumb, html.EscapeString(title), escapedThumb)
+			if thumbWidth > 0 && thumbHeight > 0 {
+				thumbTag += fmt.Sprintf(`<meta property="og:image:width" content="%d">
+<meta property="og:image:height" content="%d">
+`, thumbWidth, thumbHeight)
+			}
 		}
 	}
 
