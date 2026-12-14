@@ -14,6 +14,11 @@ FROM live_streams s
 WHERE s.id = sqlc.arg(stream_id)
   AND s.status <> 'ended'
   AND NOT EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = sqlc.arg(user_id)::uuid
+        AND user_is_banned(u.banned_at, u.banned_until)
+  )
+  AND NOT EXISTS (
       SELECT 1 FROM live_chat_bans b
       WHERE b.stream_id = sqlc.arg(stream_id)
         AND b.user_id = sqlc.arg(user_id)
@@ -39,11 +44,18 @@ RETURNING *;
 
 -- Cursor pagination: before_id = 0 means "newest". The handler reverses the
 -- DESC result into chronological order and expires tombstones as {id,deleted}.
+-- Messages written by an account that is now banned are returned as
+-- tombstones too, without deleting the row or shifting pagination.
 -- name: ListLiveChatMessages :many
-SELECT * FROM live_chat_messages
-WHERE stream_id = sqlc.arg(stream_id)
-  AND (sqlc.arg(before_id)::bigint = 0 OR id < sqlc.arg(before_id))
-ORDER BY id DESC
+SELECT m.id, m.stream_id, m.user_id, m.author_name, m.author_username,
+       m.author_role, m.body, m.client_msg_id, m.created_at, m.published_at,
+       m.deleted_at, m.deleted_by,
+       COALESCE(user_is_banned(u.banned_at, u.banned_until), FALSE)::boolean AS author_banned
+FROM live_chat_messages m
+LEFT JOIN users u ON u.id = m.user_id
+WHERE m.stream_id = sqlc.arg(stream_id)
+  AND (sqlc.arg(before_id)::bigint = 0 OR m.id < sqlc.arg(before_id))
+ORDER BY m.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: SoftDeleteLiveChatMessage :one

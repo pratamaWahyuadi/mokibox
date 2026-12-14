@@ -360,6 +360,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		panic(fmt.Sprintf("api-gateway: NewUserHandler: %v", err))
 	}
 	api.GET("/users/me", uh.GetMe)
+	api.GET("/users/me/ban", uh.GetBanStatus)
 	api.PUT("/users/me", uh.UpdateMe)
 	api.PUT("/users/me/username", uh.UpdateUsername)
 	api.GET("/users/:id", uh.GetUserProfile)
@@ -563,6 +564,8 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	adminAPI.GET("/users/:id/videos", adminH.GetUserVideos)
 	adminAPI.GET("/videos/:id", adminH.GetVideo)
 	adminAPI.GET("/comments/:id", adminH.GetComment)
+	adminAPI.POST("/users/:id/ban", adminH.BanUser)
+	adminAPI.DELETE("/users/:id/ban", adminH.UnbanUser)
 
 	marketplaceEnabled := d.Cfg != nil && d.Cfg.MarketplaceEnabled
 	if marketplaceEnabled {
@@ -627,6 +630,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		// deleted hosts cannot leave an orphaned publisher behind.
 		wh.Live = lh
 		ah.Live = lh
+		adminH.Live = lh
 		liveWriteLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
 			Rate:          rate.Limit(0.1), // 6 per minute
 			Burst:         5,
@@ -665,6 +669,9 @@ func NewRouter(d RouterDeps) *echo.Echo {
 				}
 			}
 			lh.Chat = lch
+			if cd, ok := lch.Publisher.(handlers.ChatDisconnector); ok {
+				adminH.Chat = cd
+			}
 			chatTokenLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
 				Rate: rate.Limit(1), Burst: 20, TTL: 10 * time.Minute, SweepInterval: 5 * time.Minute,
 			}, trustedProxyCIDRs)

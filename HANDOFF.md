@@ -157,9 +157,11 @@ Backend-only; tidak ada migrasi DB, tidak ada dependensi baru.
   R2 yang kedaluwarsa). `404` tanpa metadata untuk video yang tidak boleh
   dibagikan. Jika `PUBLIC_APP_URL` diisi, manusia diarahkan ke
   `<PUBLIC_APP_URL>/v/<id>`; crawler tetap mendapat metadata.
-- Cache: anonymous detail `public, max-age=60` + `Vary: Authorization`;
-  login `private, no-store`; error & 404 `no-store`; thumbnail
-  `max-age=3600` (tanpa `immutable`, #144) + ETag; HEAD didukung (#145).
+- Cache: anonymous detail `public, max-age=0, must-revalidate` + `Vary: Authorization`
+  (revalidasi wajib supaya ban/hapus langsung berlaku; URL presigned tetap
+  valid sampai expiry); login `private, no-store`; error & 404 `no-store`;
+  thumbnail `max-age=0, must-revalidate` (tanpa `immutable`, #144) + ETag;
+  HEAD didukung (#145).
 - **Env baru (opsional di `.env`):** `PUBLIC_WEB_URL`, `PUBLIC_APP_URL`
   (keduanya sudah diteruskan `docker-compose.yml`; kosong = fallback aman).
 - **Wajib di edge prod:** selain `/api/`, vhost `api.mokibox.my.id` harus
@@ -1284,3 +1286,81 @@ agar satu-satunya akun admin tidak bisa terkunci lewat API.
 2. Login sebagai calon admin sekali, lalu jalankan seed SQL di atas.
 3. Verifikasi `GET /api/users/me` → `is_admin: true`; akun non-admin `false`.
 4. Smoke test endpoint admin dan cek baris baru di `admin_audit_log`.
+
+## Account bans (`feat/account-bans`)
+
+Ban akun menyembunyikan konten tanpa menghapusnya. Sumber kebenaran ada di
+baris `users`: `banned_at`, `banned_until` (NULL = permanen), `ban_reason`,
+dan `ban_id` (migration `024_account_bans.sql`). Predikat SQL
+`user_is_banned(banned_at, banned_until)` dipakai di semua query publik,
+jadi ban kedaluwarsa otomatis berlaku lagi tanpa job apa pun. Constraint
+`chk_users_ban` menjaga kombinasi kolom tetap konsisten.
+
+### Semantik
+
+- Ban sementara: `duration_hours > 0`; setelah `banned_until` lewat, akun
+  dan kontennya otomatis terlihat kembali.
+- Ban permanen: `duration_hours` dihilangkan/NULL; tetap tersembunyi sampai
+  admin unban atau appeal diterima (PR 3).
+- Ban ulang selalu membuat `ban_id` baru; periode lama digantikan.
+- Admin (`role='admin'`) tidak bisa dibanned dan tidak bisa menghapus akun
+  sendiri lewat API.
+- Akun yang dibanned tetap boleh `GET /api/users/me`, `DELETE /api/users/me`,
+  `GET /api/users/me/ban`, dan `POST /api/users/me/ban-appeal`; semua request
+  terautentikasi lain mendapat `403 ACCOUNT_BANNED`.
+- Account deletion saat banned tetap diizinkan dan bersifat permanen
+  (konten dihapus, jadi pemulihan otomatis tidak berlaku lagi).
+
+### Yang disembunyikan
+
+- Feed, search, hashtag, video detail, share page/thumbnail, playlist, dan
+  daftar video user: video milik akun banned tidak muncul; profil publik
+  dan `GET /api/users/:id/videos` menjadi `404`.
+- Komentar: komentar akun banned menjadi tombstone `{id, video_id,
+  parent_id, created_at, deleted: true}` tanpa konten/author. ID dan
+  `parent_id` dipertahankan supaya reply tetap terlihat dan
+  `videos.comments_count` tidak berubah.
+- Live: stream host banned tidak muncul di list/detail; riwayat chat pesan
+  author banned dirender sebagai tombstone `{id, deleted: true}`.
+- Marketplace: listing, favorite, contact, report, dan DM ke akun banned
+  ditolak/disembunyikan; daftar follower/following memfilter akun banned.
+  DM mutual-follow dan target device juga menolak akun banned.
+- Admin read endpoints tetap unfiltered supaya admin bisa memoderasi konten
+  yang tersembunyi.
+
+### Endpoint admin
+
+| Method | Path | Deskripsi |
+|--------|------|-----------|
+| POST | `/api/admin/users/:id/ban` | Ban akun; body `{"reason": "...", "duration_hours": 24}`; `duration_hours` NULL/omitted = permanen → `200` |
+| DELETE | `/api/admin/users/:id/ban` | Cabut seluruh periode ban (termasuk yang sudah expired) → `204` |
+
+Respons ban berisi `user_id`, `ban_id`, `reason`, `banned_at`,
+`banned_until`, dan `warnings`. Setelah ban commit, gateway menghentikan
+live stream host (`live_streams_not_stopped` bila gagal) dan memutus semua
+koneksi Centrifugo user (`chat_disconnect_failed` bila gagal). Kegagalan
+side effect tidak membatalkan ban; status tetap `200` + warning karena ban
+sudah durable dan menghapusnya kembali justru membuka konten.
+
+`GET /api/users/me/ban` mengembalikan `is_banned`, `ban_id`, `reason`,
+`banned_at`, dan `banned_until` (NULL untuk permanen) bagi pemilik akun.
+
+### Cache publik
+
+Video detail, share page, dan share thumbnail anonim memakai
+`Cache-Control: public, max-age=0, must-revalidate` + `Vary: Authorization`
+(sebelumnya `max-age=60`/`max-age=3600`). Revalidasi wajib membuat ban
+langsung terlihat; URL presigned R2/HLS yang sudah diterbitkan tetap valid
+sampai expiry masing-masing.
+
+### Audit
+
+Aksi `user.ban` dan `user.unban` masuk `admin_audit_log` dalam transaksi
+yang sama dengan perubahan baris `users`. Metadata menyimpan `ban_id`,
+reason, `banned_until`, durasi, serta data periode lama saat unban.
+
+### Deploy
+
+1. Terapkan `migrations/024_account_bans.sql` sebelum roll gateway.
+2. Roll `api-gateway`; tidak ada env baru.
+3. Uji ban/unban dengan akun non-admin seperti pada `VPS-CHECKLIST.md` §10.

@@ -16,6 +16,7 @@ SELECT
     u.is_private
 FROM users u
 WHERE u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (sqlc.narg('viewer_id')::uuid IS NULL OR u.id <> sqlc.narg('viewer_id')::uuid)
   AND (u.username ILIKE '%' || sqlc.arg('query_pattern')::text || '%' OR u.display_name ILIKE '%' || sqlc.arg('query_pattern')::text || '%')
 ORDER BY
@@ -56,6 +57,7 @@ JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'
   AND v.deleted_at IS NULL
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (v.title ILIKE '%' || sqlc.arg('query_pattern')::text || '%' OR v.description ILIKE '%' || sqlc.arg('query_pattern')::text || '%')
   AND (u.is_private = FALSE
        OR u.id = sqlc.narg('viewer_id')::uuid

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,6 +32,7 @@ import (
 type adminReadStore interface {
 	GetVideoByID(ctx context.Context, id uuid.UUID) (db.Video, error)
 	GetCommentByID(ctx context.Context, id uuid.UUID) (db.GetCommentByIDRow, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (db.User, error)
 	GetUserProfileWithStats(ctx context.Context, arg db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error)
 	ListVideosByUserForAdmin(ctx context.Context, arg db.ListVideosByUserForAdminParams) ([]db.ListVideosByUserForAdminRow, error)
 }
@@ -44,7 +46,22 @@ type adminTxStore interface {
 	CountCommentSubtree(ctx context.Context, commentID uuid.UUID) (int32, error)
 	DeleteCommentByID(ctx context.Context, id uuid.UUID) error
 	DecrementCommentsCountBy(ctx context.Context, arg db.DecrementCommentsCountByParams) error
+	BanUser(ctx context.Context, arg db.BanUserParams) (db.User, error)
+	UnbanUser(ctx context.Context, id uuid.UUID) (db.User, error)
 	InsertAdminAudit(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
+}
+
+// AdminLiveStopper force-ends a host's streams and kicks the
+// MediaMTX publisher. *LiveHandler satisfies it; the field is
+// nil when LIVE_ENABLED=false.
+type AdminLiveStopper interface {
+	StopStreamsForHost(ctx context.Context, hostUserID uuid.UUID) error
+}
+
+// ChatDisconnector closes every Centrifugo connection for one
+// local user subject. shared.CentrifugoClient satisfies it.
+type ChatDisconnector interface {
+	Disconnect(ctx context.Context, userID string) error
 }
 
 // AdminHandler holds the dependencies for admin endpoints.
@@ -52,6 +69,11 @@ type AdminHandler struct {
 	Queries adminReadStore
 	Run     txRunner[adminTxStore]
 	Queue   TaskEnqueuer
+	// Live and Chat are optional post-commit side effects of a ban.
+	// They are wired in routes.go once the live/chat handlers exist;
+	// nil means the feature is disabled for this deployment.
+	Live AdminLiveStopper
+	Chat ChatDisconnector
 }
 
 // NewAdminHandler builds an AdminHandler from production dependencies.
@@ -194,6 +216,217 @@ func (h *AdminHandler) DeleteVideo(c echo.Context) error {
 	return shared.RespondNoContent(c)
 }
 
+// adminBanRequest is the body of POST /api/admin/users/:id/ban.
+// duration_hours omitted/null means a permanent ban.
+type adminBanRequest struct {
+	Reason        string `json:"reason"`
+	DurationHours *int32 `json:"duration_hours"`
+}
+
+type adminBanResponse struct {
+	UserID      uuid.UUID `json:"user_id"`
+	BanID       uuid.UUID `json:"ban_id"`
+	Reason      string    `json:"reason"`
+	BannedAt    string    `json:"banned_at"`
+	BannedUntil *string   `json:"banned_until"`
+	Warnings    []string  `json:"warnings"`
+}
+
+const (
+	adminBanReasonMaxRunes = 500
+	adminBanMaxHours       = 87600 // ten years; permanent is represented by NULL
+)
+
+func bindAdminBanRequest(c echo.Context) (adminBanRequest, error) {
+	var req adminBanRequest
+	if err := c.Bind(&req); err != nil {
+		return req, shared.Wrap(shared.ErrValidation, "invalid JSON body")
+	}
+	req.Reason = strings.TrimSpace(req.Reason)
+	if req.Reason == "" {
+		return req, shared.Wrap(shared.ErrValidation, "reason is required")
+	}
+	if len([]rune(req.Reason)) > adminBanReasonMaxRunes {
+		return req, shared.Wrap(shared.ErrValidation, fmt.Sprintf("reason must be at most %d characters", adminBanReasonMaxRunes))
+	}
+	if req.DurationHours != nil && (*req.DurationHours < 1 || *req.DurationHours > adminBanMaxHours) {
+		return req, shared.Wrap(shared.ErrValidation,
+			fmt.Sprintf("duration_hours must be between 1 and %d, or omitted for a permanent ban", adminBanMaxHours))
+	}
+	return req, nil
+}
+
+// BanUser handles POST /api/admin/users/:id/ban.
+//
+// The ban columns are the source of truth for visibility: every
+// public read filters through user_is_banned(), so committing the
+// row is enough to hide the account and its content. Force-ending a
+// live stream and disconnecting Centrifugo happen after the commit
+// and are best-effort: a failure returns 200 with a warning because
+// undoing a durable ban to retry a kick would leave the account
+// visible again.
+func (h *AdminHandler) BanUser(c echo.Context) error {
+	if h.Queries == nil || h.Run == nil {
+		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "admin handler not configured"))
+	}
+	admin, err := adminFromContext(c)
+	if err != nil {
+		return err
+	}
+	targetID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid user id"))
+	}
+	req, err := bindAdminBanRequest(c)
+	if err != nil {
+		return shared.RespondError(c, err)
+	}
+
+	ctx := c.Request().Context()
+	target, err := h.Queries.GetUserByID(ctx, targetID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+		}
+		slog.Error("admin ban user: load target", "err", err, "user_id", targetID, "admin_id", admin.ID)
+		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load user"))
+	}
+	if target.ID == admin.ID || middleware.IsAdmin(&target) {
+		return shared.RespondError(c, shared.Wrap(shared.ErrForbidden, "admin account cannot be banned"))
+	}
+	if target.DeletedAt.Valid {
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
+
+	banID := uuid.New()
+	duration := sql.NullInt32{}
+	if req.DurationHours != nil {
+		duration = sql.NullInt32{Int32: *req.DurationHours, Valid: true}
+	}
+	var durationValue any
+	if req.DurationHours != nil {
+		durationValue = *req.DurationHours
+	}
+
+	var banned db.User
+	err = h.Run.Run(ctx, func(q adminTxStore) error {
+		row, err := q.BanUser(ctx, db.BanUserParams{
+			DurationHours: duration,
+			Reason:        req.Reason,
+			BanID:         banID,
+			ID:            targetID,
+		})
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return shared.Wrap(shared.ErrNotFound, "user not found")
+			}
+			slog.Error("admin ban user: update", "err", err, "user_id", targetID, "admin_id", admin.ID)
+			return shared.Wrap(shared.ErrInternal, "ban user")
+		}
+		if err := insertAudit(ctx, q, admin.ID, "user.ban", "user", targetID, map[string]any{
+			"ban_id":         banID.String(),
+			"reason":         req.Reason,
+			"banned_until":   nullTimeValue(row.BannedUntil),
+			"permanent":      !row.BannedUntil.Valid,
+			"duration_hours": durationValue,
+		}); err != nil {
+			return err
+		}
+		banned = row
+		return nil
+	})
+	if err != nil {
+		return shared.RespondError(c, err)
+	}
+
+	// Post-commit side effects. Detach from the request context so a
+	// browser retry/disconnect cannot turn a committed ban into a
+	// half-applied one; the warnings surface any failure.
+	warnings := make([]string, 0, 2)
+	sideCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if h.Live != nil {
+		if err := h.Live.StopStreamsForHost(sideCtx, targetID); err != nil {
+			slog.Warn("admin ban user: stop live streams", "err", err, "user_id", targetID)
+			warnings = append(warnings, "live_streams_not_stopped")
+		}
+	}
+	if h.Chat != nil {
+		if err := h.Chat.Disconnect(sideCtx, targetID.String()); err != nil {
+			slog.Warn("admin ban user: disconnect chat", "err", err, "user_id", targetID)
+			warnings = append(warnings, "chat_disconnect_failed")
+		}
+	}
+
+	resp := adminBanResponse{
+		UserID:   targetID,
+		BanID:    banID,
+		Reason:   req.Reason,
+		BannedAt: rfc3339(banned.BannedAt.Time),
+		Warnings: warnings,
+	}
+	if banned.BannedUntil.Valid {
+		v := rfc3339(banned.BannedUntil.Time)
+		resp.BannedUntil = &v
+	}
+	return shared.RespondOK(c, resp)
+}
+
+// UnbanUser handles DELETE /api/admin/users/:id/ban. It clears the
+// whole ban period (permanent, timed, or a stale expired one) and
+// writes one audit row. An already-clean account is a 204 no-op.
+func (h *AdminHandler) UnbanUser(c echo.Context) error {
+	if h.Queries == nil || h.Run == nil {
+		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "admin handler not configured"))
+	}
+	admin, err := adminFromContext(c)
+	if err != nil {
+		return err
+	}
+	targetID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid user id"))
+	}
+
+	ctx := c.Request().Context()
+	target, err := h.Queries.GetUserByID(ctx, targetID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+		}
+		slog.Error("admin unban user: load target", "err", err, "user_id", targetID, "admin_id", admin.ID)
+		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load user"))
+	}
+	if !target.BannedAt.Valid {
+		return shared.RespondNoContent(c)
+	}
+
+	var oldBanID *string
+	if target.BanID.Valid {
+		v := target.BanID.UUID.String()
+		oldBanID = &v
+	}
+	err = h.Run.Run(ctx, func(q adminTxStore) error {
+		if _, err := q.UnbanUser(ctx, targetID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return shared.Wrap(shared.ErrNotFound, "user not found")
+			}
+			slog.Error("admin unban user: update", "err", err, "user_id", targetID, "admin_id", admin.ID)
+			return shared.Wrap(shared.ErrInternal, "unban user")
+		}
+		return insertAudit(ctx, q, admin.ID, "user.unban", "user", targetID, map[string]any{
+			"old_ban_id":       oldBanID,
+			"old_reason":       target.BanReason,
+			"old_banned_until": nullTimeValue(target.BannedUntil),
+			"was_active":       shared.BanActive(target.BannedAt, target.BannedUntil),
+		})
+	})
+	if err != nil {
+		return shared.RespondError(c, err)
+	}
+	return shared.RespondNoContent(c)
+}
+
 // DeleteComment handles DELETE /api/admin/comments/:id.
 // Deletes the comment and its whole subtree, decrements the
 // video counter by the subtree size, and records the action in
@@ -254,19 +487,24 @@ func (h *AdminHandler) DeleteComment(c echo.Context) error {
 
 // AdminUserProfileResponse is the unfiltered admin view of a user.
 type AdminUserProfileResponse struct {
-	ID             uuid.UUID `json:"id"`
-	ZitadelID      string    `json:"zitadel_id"`
-	Username       string    `json:"username"`
-	DisplayName    *string   `json:"display_name"`
-	Bio            *string   `json:"bio"`
-	AvatarURL      *string   `json:"avatar_url"`
-	IsPrivate      bool      `json:"is_private"`
-	IsActive       bool      `json:"is_active"`
-	Role           string    `json:"role"`
-	DeletedAt      *string   `json:"deleted_at"`
-	CreatedAt      string    `json:"created_at"`
-	FollowerCount  int64     `json:"follower_count"`
-	FollowingCount int64     `json:"following_count"`
+	ID             uuid.UUID  `json:"id"`
+	ZitadelID      string     `json:"zitadel_id"`
+	Username       string     `json:"username"`
+	DisplayName    *string    `json:"display_name"`
+	Bio            *string    `json:"bio"`
+	AvatarURL      *string    `json:"avatar_url"`
+	IsPrivate      bool       `json:"is_private"`
+	IsActive       bool       `json:"is_active"`
+	Role           string     `json:"role"`
+	DeletedAt      *string    `json:"deleted_at"`
+	CreatedAt      string     `json:"created_at"`
+	FollowerCount  int64      `json:"follower_count"`
+	FollowingCount int64      `json:"following_count"`
+	BannedAt       *string    `json:"banned_at"`
+	BannedUntil    *string    `json:"banned_until"`
+	BanReason      string     `json:"ban_reason"`
+	BanID          *uuid.UUID `json:"ban_id"`
+	IsBanned       bool       `json:"is_banned"`
 }
 
 // GetUser handles GET /api/admin/users/:id. Includes tombstoned
@@ -302,6 +540,11 @@ func (h *AdminHandler) GetUser(c echo.Context) error {
 		v := rfc3339(row.DeletedAt.Time)
 		deletedAt = &v
 	}
+	var banID *uuid.UUID
+	if row.BanID.Valid {
+		v := row.BanID.UUID
+		banID = &v
+	}
 	return shared.RespondOK(c, AdminUserProfileResponse{
 		ID:             row.ID,
 		ZitadelID:      row.ZitadelID,
@@ -316,6 +559,11 @@ func (h *AdminHandler) GetUser(c echo.Context) error {
 		CreatedAt:      rfc3339(row.CreatedAt),
 		FollowerCount:  row.FollowerCount,
 		FollowingCount: row.FollowingCount,
+		BannedAt:       nullTimeValue(row.BannedAt),
+		BannedUntil:    nullTimeValue(row.BannedUntil),
+		BanReason:      row.BanReason,
+		BanID:          banID,
+		IsBanned:       shared.BanActive(row.BannedAt, row.BannedUntil),
 	})
 }
 
@@ -545,6 +793,16 @@ func nullStringValue(v sql.NullString) *string {
 		return nil
 	}
 	return &v.String
+}
+
+// nullTimeValue formats a nullable timestamp for JSON, returning nil
+// for a NULL column. Used by the admin user view for ban metadata.
+func nullTimeValue(v sql.NullTime) *string {
+	if !v.Valid {
+		return nil
+	}
+	s := rfc3339(v.Time)
+	return &s
 }
 
 // Compile-time guard: the production querier must satisfy both

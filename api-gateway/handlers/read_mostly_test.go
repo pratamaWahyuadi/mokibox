@@ -279,6 +279,83 @@ func TestGetUserProfile_InactiveTarget404(t *testing.T) {
 	assertErrCode(t, rec, http.StatusNotFound, shared.CodeNotFound)
 }
 
+func TestGetUserProfile_BannedTarget404(t *testing.T) {
+	store := &stubUserStore{
+		getProfileWithStats: func(ctx context.Context, arg db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error) {
+			return db.GetUserProfileWithStatsRow{
+				ID: arg.ID, Username: "target", IsActive: true,
+				BannedAt: sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true},
+			}, nil
+		},
+	}
+	uh := newUserHandlerForTest(store)
+	e := harnessAuthEcho(viewerUser(), http.MethodGet, "/api/users/:id", uh.GetUserProfile)
+
+	rec := doJSON(e, http.MethodGet, "/api/users/"+testOwnerID.String(), "")
+	assertErrCode(t, rec, http.StatusNotFound, shared.CodeNotFound)
+}
+
+func TestGetUserVideos_BannedTarget404(t *testing.T) {
+	store := &stubUserStore{
+		getUserByID: func(ctx context.Context, id uuid.UUID) (db.User, error) {
+			return db.User{
+				ID: id, Username: "target", IsActive: true,
+				BannedAt: sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true},
+			}, nil
+		},
+	}
+	uh := newUserHandlerForTest(store)
+	e := harnessAuthEcho(viewerUser(), http.MethodGet, "/api/users/:id/videos", uh.GetUserVideos)
+
+	rec := doJSON(e, http.MethodGet, "/api/users/"+testOwnerID.String()+"/videos", "")
+	assertErrCode(t, rec, http.StatusNotFound, shared.CodeNotFound)
+}
+
+func TestGetBanStatus_ActiveAndClean(t *testing.T) {
+	bannedAt := time.Now().Add(-time.Hour)
+	bannedUntil := time.Now().Add(72 * time.Hour)
+	banID := uuid.New()
+	banned := db.User{
+		ID: testViewerID, Username: "viewer", IsActive: true,
+		BannedAt:    sql.NullTime{Time: bannedAt, Valid: true},
+		BannedUntil: sql.NullTime{Time: bannedUntil, Valid: true},
+		BanReason:   "spam",
+		BanID:       uuid.NullUUID{UUID: banID, Valid: true},
+	}
+	uh := newUserHandlerForTest(&stubUserStore{})
+
+	e := harnessAuthEcho(banned, http.MethodGet, "/api/users/me/ban", uh.GetBanStatus)
+	rec := doJSON(e, http.MethodGet, "/api/users/me/ban", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var active struct {
+		Data userBanStatusResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &active); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !active.Data.IsBanned || active.Data.BanID == nil || *active.Data.BanID != banID ||
+		active.Data.Reason != "spam" || active.Data.BannedUntil == nil {
+		t.Fatalf("unexpected ban status: %+v", active.Data)
+	}
+
+	e = harnessAuthEcho(viewerUser(), http.MethodGet, "/api/users/me/ban", uh.GetBanStatus)
+	rec = doJSON(e, http.MethodGet, "/api/users/me/ban", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clean status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var clean struct {
+		Data userBanStatusResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &clean); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if clean.Data.IsBanned || clean.Data.BanID != nil {
+		t.Fatalf("clean account leaked ban state: %+v", clean.Data)
+	}
+}
+
 func TestUpdateMe_PartialFieldsApplied(t *testing.T) {
 	store := &stubUserStore{
 		updateProfile: func(ctx context.Context, arg db.UpdateUserProfileParams) (db.UpdateUserProfileRow, error) {
@@ -441,6 +518,22 @@ func TestFollowUser_SelfFollow400(t *testing.T) {
 	rec := doJSON(e, http.MethodPost, "/api/users/"+testViewerID.String()+"/follow", "")
 	// Explicit denial with the dedicated code, NOT 404.
 	assertErrCode(t, rec, http.StatusBadRequest, shared.CodeSelfFollowNotAllowed)
+}
+
+func TestFollowUser_BannedTarget404(t *testing.T) {
+	store := &stubUserStore{
+		getUserByID: func(ctx context.Context, id uuid.UUID) (db.User, error) {
+			return db.User{
+				ID: id, Username: "target", IsActive: true,
+				BannedAt: sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true},
+			}, nil
+		},
+	}
+	uh := newUserHandlerForTest(store)
+	e := harnessAuthEcho(viewerUser(), http.MethodPost, "/api/users/:id/follow", uh.FollowUser)
+
+	rec := doJSON(e, http.MethodPost, "/api/users/"+testOwnerID.String()+"/follow", "")
+	assertErrCode(t, rec, http.StatusNotFound, shared.CodeNotFound)
 }
 
 func TestFollowUser_NotificationFailureStillSucceeds(t *testing.T) {

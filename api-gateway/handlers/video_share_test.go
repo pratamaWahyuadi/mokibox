@@ -112,7 +112,7 @@ func TestGetVideoDetail_AnonymousPublicReady(t *testing.T) {
 	if got.ShareURL == nil || *got.ShareURL != wantShare {
 		t.Errorf("share_url = %v, want %q", got.ShareURL, wantShare)
 	}
-	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=60" {
+	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=0, must-revalidate" {
 		t.Errorf("cache-control = %q", cc)
 	}
 	if vary := rec.Header().Get(echo.HeaderVary); !strings.Contains(vary, "Authorization") {
@@ -302,7 +302,7 @@ func TestSharePage_RendersEscapedOpenGraph(t *testing.T) {
 	if strings.Contains(body, "<script>alert(1)") {
 		t.Error("share HTML contains unescaped user script")
 	}
-	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=60" {
+	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=0, must-revalidate" {
 		t.Errorf("cache-control = %q", cc)
 	}
 }
@@ -412,7 +412,7 @@ func TestShareThumbnail_StreamsStableImage(t *testing.T) {
 	if ct := rec.Header().Get(echo.HeaderContentType); !strings.HasPrefix(ct, "image/") {
 		t.Errorf("content-type = %q", ct)
 	}
-	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=3600" {
+	if cc := rec.Header().Get(echo.HeaderCacheControl); cc != "public, max-age=0, must-revalidate" {
 		t.Errorf("cache-control = %q", cc)
 	}
 	etag := rec.Header().Get("ETag")

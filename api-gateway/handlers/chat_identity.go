@@ -58,6 +58,9 @@ func (h *ChatIdentityHandler) GetIdentity(c echo.Context) error {
 	if !target.IsActive {
 		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
 	}
+	if shared.BanActive(target.BannedAt, target.BannedUntil) {
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
 	if target.IsPrivate {
 		following, err := h.Queries.IsFollowing(c.Request().Context(), db.IsFollowingParams{
 			FollowerID: viewer.ID,

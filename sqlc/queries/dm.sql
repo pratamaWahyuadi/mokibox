@@ -85,6 +85,8 @@ SELECT EXISTS (
     WHERE sender.id = $1
       AND sender.is_active = TRUE
       AND recipient.is_active = TRUE
+      AND NOT user_is_banned(sender.banned_at, sender.banned_until)
+      AND NOT user_is_banned(recipient.banned_at, recipient.banned_until)
       AND NOT EXISTS (
           SELECT 1 FROM dm_blocks
           WHERE (blocker_id = sender.id AND blocked_id = recipient.id)
@@ -105,7 +107,8 @@ SELECT d.device_id, d.user_id, d.identity_curve25519, d.identity_ed25519,
        d.next_inbox_sequence, d.created_at
 FROM dm_devices d
 JOIN users u ON u.id = d.user_id
-WHERE d.user_id = $1 AND u.is_active = TRUE;
+WHERE d.user_id = $1 AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until);
 
 -- name: InsertDMOneTimeKey :execrows
 INSERT INTO dm_one_time_keys (device_id, key_id, public_key, signature)

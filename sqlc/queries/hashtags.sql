@@ -65,6 +65,7 @@ JOIN users u ON u.id = v.user_id
 WHERE vh.hashtag_id = $1
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = sqlc.narg('viewer_id')::uuid
        OR EXISTS (
@@ -106,6 +107,7 @@ JOIN users u ON u.id = v.user_id
 WHERE vh.hashtag_id = sqlc.arg('hashtag_id')::uuid
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = sqlc.narg('viewer_id')::uuid
        OR EXISTS (
@@ -129,6 +131,7 @@ JOIN users u ON u.id = v.user_id
 WHERE h.name LIKE sqlc.arg('prefix')::text || '%'
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = sqlc.narg('viewer_id')::uuid
        OR EXISTS (
@@ -151,6 +154,7 @@ JOIN users u ON u.id = v.user_id
 WHERE v.created_at >= NOW() - INTERVAL '24 hours'
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = sqlc.narg('viewer_id')::uuid
        OR EXISTS (

@@ -152,6 +152,12 @@ const (
 	// CodeLiveChatUnavailable is returned when the chat
 	// datastore or Centrifugo cannot serve the request. 503.
 	CodeLiveChatUnavailable ErrorCode = "LIVE_CHAT_UNAVAILABLE"
+
+	// CodeAccountBanned is returned when an authenticated
+	// user's account is banned and they attempt an action
+	// other than GET/DELETE /users/me or GET /users/me/ban.
+	// 403.
+	CodeAccountBanned ErrorCode = "ACCOUNT_BANNED"
 )
 
 // knownErrorCodes lists every ErrorCode constant declared
@@ -196,6 +202,7 @@ var knownErrorCodes = []ErrorCode{
 	CodeLiveChatConflict,
 	CodeLiveChatPublishFailed,
 	CodeLiveChatUnavailable,
+	CodeAccountBanned,
 	CodeInternalError,
 }
 
@@ -231,6 +238,7 @@ var (
 	ErrLiveChatConflict       = errors.New("live chat conflict")
 	ErrLiveChatPublishFailed  = errors.New("live chat publish failed")
 	ErrLiveChatUnavailable    = errors.New("live chat unavailable")
+	ErrAccountBanned          = errors.New("account banned")
 )
 
 // httpStatusFor maps a sentinel error to the HTTP status
@@ -285,6 +293,8 @@ func httpStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrLiveChatPublishFailed), errors.Is(err, ErrLiveChatUnavailable):
 		return http.StatusServiceUnavailable
+	case errors.Is(err, ErrAccountBanned):
+		return http.StatusForbidden
 	case errors.Is(err, ErrInternal):
 		return http.StatusInternalServerError
 	default:
@@ -325,6 +335,8 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusConflict
 	case CodeLiveChatPublishFailed, CodeLiveChatUnavailable:
 		return http.StatusServiceUnavailable
+	case CodeAccountBanned:
+		return http.StatusForbidden
 	default:
 		return http.StatusInternalServerError
 	}
@@ -389,6 +401,8 @@ func codeFor(err error) ErrorCode {
 		return CodeLiveChatPublishFailed
 	case errors.Is(err, ErrLiveChatUnavailable):
 		return CodeLiveChatUnavailable
+	case errors.Is(err, ErrAccountBanned):
+		return CodeAccountBanned
 	default:
 		return CodeInternalError
 	}

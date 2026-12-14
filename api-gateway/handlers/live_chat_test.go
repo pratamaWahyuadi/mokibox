@@ -27,7 +27,7 @@ type stubLiveChatStore struct {
 	stream   db.LiveStream
 	user     db.User
 	existing *db.LiveChatMessage
-	listed   []db.LiveChatMessage
+	listed   []db.ListLiveChatMessagesRow
 	ban      *db.LiveChatBan
 	bans     []db.ListActiveLiveChatBansRow
 
@@ -91,7 +91,7 @@ func (s *stubLiveChatStore) MarkLiveChatMessagePublished(_ context.Context, arg 
 	return row, nil
 }
 
-func (s *stubLiveChatStore) ListLiveChatMessages(context.Context, db.ListLiveChatMessagesParams) ([]db.LiveChatMessage, error) {
+func (s *stubLiveChatStore) ListLiveChatMessages(context.Context, db.ListLiveChatMessagesParams) ([]db.ListLiveChatMessagesRow, error) {
 	return s.listed, nil
 }
 
@@ -476,7 +476,7 @@ func TestLiveChatSendMessage_AnonymousIs401(t *testing.T) {
 func TestLiveChatListMessages_ChronologicalWithTombstones(t *testing.T) {
 	stream := liveChatStream()
 	now := time.Now().UTC()
-	messages := []db.LiveChatMessage{
+	messages := []db.ListLiveChatMessagesRow{
 		{ID: 3, StreamID: stream.ID, AuthorName: "c", AuthorUsername: "c", AuthorRole: "viewer", Body: "third", DeletedAt: sql.NullTime{Time: now, Valid: true}, CreatedAt: now},
 		{ID: 2, StreamID: stream.ID, AuthorName: "b", AuthorUsername: "b", AuthorRole: "viewer", Body: "second", CreatedAt: now},
 		{ID: 1, StreamID: stream.ID, AuthorName: "a", AuthorUsername: "a", AuthorRole: "viewer", Body: "first", CreatedAt: now},
@@ -509,6 +509,36 @@ func TestLiveChatListMessages_ChronologicalWithTombstones(t *testing.T) {
 	}
 	if !got.HasMore {
 		t.Error("has_more must be true when the page is full")
+	}
+}
+
+func TestLiveChatListMessages_BannedAuthorBecomesTombstone(t *testing.T) {
+	stream := liveChatStream()
+	now := time.Now().UTC()
+	messages := []db.ListLiveChatMessagesRow{
+		{ID: 2, StreamID: stream.ID, AuthorName: "banned", AuthorUsername: "banned", AuthorRole: "viewer", Body: "spam", AuthorBanned: true, CreatedAt: now},
+		{ID: 1, StreamID: stream.ID, AuthorName: "clean", AuthorUsername: "clean", AuthorRole: "viewer", Body: "hello", CreatedAt: now.Add(-time.Minute)},
+	}
+	store := &stubLiveChatStore{stream: stream, listed: messages}
+	h := testLiveChatHandler(t, store, &fakeLiveChatPublisher{})
+	e := liveChatEcho(h, nil, true, http.MethodGet, "/api/live/streams/:id/chat/messages", h.ListMessages)
+
+	rec := liveChatRequest(e, http.MethodGet, "/api/live/streams/"+stream.ID.String()+"/chat/messages", "", false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Messages []map[string]any `json:"messages"`
+	}
+	decodeData(t, rec, &got)
+	if len(got.Messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(got.Messages))
+	}
+	if got.Messages[0]["body"] != "hello" {
+		t.Errorf("clean message = %v", got.Messages[0])
+	}
+	if got.Messages[1]["deleted"] != true || got.Messages[1]["body"] != nil {
+		t.Errorf("banned author must be a tombstone: %v", got.Messages[1])
 	}
 }
 

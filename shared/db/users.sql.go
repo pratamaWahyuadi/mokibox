@@ -13,6 +13,67 @@ import (
 	"github.com/google/uuid"
 )
 
+const banUser = `-- name: BanUser :one
+UPDATE users
+SET banned_at = NOW(),
+    banned_until = CASE
+        WHEN $1::int IS NULL THEN NULL
+        ELSE NOW() + ($1::int * INTERVAL '1 hour')
+    END,
+    ban_reason = $2::text,
+    ban_id = $3::uuid
+WHERE users.id = $4::uuid
+  AND users.deleted_at IS NULL
+  AND users.role <> 'admin'
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
+`
+
+type BanUserParams struct {
+	DurationHours sql.NullInt32 `json:"duration_hours"`
+	Reason        string        `json:"reason"`
+	BanID         uuid.UUID     `json:"ban_id"`
+	ID            uuid.UUID     `json:"id"`
+}
+
+// Applies a new ban period. Every call mints a new ban_id in the
+// handler, so a re-ban supersedes the previous period (PR 3 closes
+// its open appeals). banned_at uses the database clock; a NULL
+// duration_hours means a permanent ban. The role guard keeps the
+// single permanent admin unbannable even if a future caller forgets
+// the handler check.
+func (q *Queries) BanUser(ctx context.Context, arg BanUserParams) (User, error) {
+	row := q.db.QueryRowContext(ctx, banUser,
+		arg.DurationHours,
+		arg.Reason,
+		arg.BanID,
+		arg.ID,
+	)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ZitadelID,
+		&i.Username,
+		&i.DisplayName,
+		&i.Bio,
+		&i.AvatarUrl,
+		&i.IsPrivate,
+		&i.IsActive,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.AvatarKey,
+		&i.PendingAvatarKey,
+		&i.PendingAvatarExpiresAt,
+		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
+		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
+	)
+	return i, err
+}
+
 const clearPendingAvatarUpload = `-- name: ClearPendingAvatarUpload :execrows
 UPDATE users
 SET pending_avatar_key = NULL,
@@ -84,7 +145,7 @@ const createUser = `-- name: CreateUser :one
 INSERT INTO users (zitadel_id, username, display_name)
 VALUES ($1, $2, $3)
 ON CONFLICT (zitadel_id) DO NOTHING
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
 `
 
 type CreateUserParams struct {
@@ -115,6 +176,10 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 	)
 	return i, err
 }
@@ -124,7 +189,7 @@ UPDATE users
 SET is_active  = FALSE,
     deleted_at = COALESCE(deleted_at, NOW())
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
 `
 
 // Triggered by webhook event user.deactivated.
@@ -148,6 +213,10 @@ func (q *Queries) DeactivateUser(ctx context.Context, id uuid.UUID) (User, error
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 	)
 	return i, err
 }
@@ -172,7 +241,7 @@ func (q *Queries) GetUserAvatarKeys(ctx context.Context, id uuid.UUID) (GetUserA
 }
 
 const getUserByID = `-- name: GetUserByID :one
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
 FROM users
 WHERE users.id = $1
 LIMIT 1
@@ -198,13 +267,17 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 	)
 	return i, err
 }
 
 const getUserByZitadelID = `-- name: GetUserByZitadelID :one
 
-SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
+SELECT id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
 FROM users
 WHERE zitadel_id = $1
 LIMIT 1
@@ -239,13 +312,17 @@ func (q *Queries) GetUserByZitadelID(ctx context.Context, zitadelID string) (Use
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 	)
 	return i, err
 }
 
 const getUserProfileWithStats = `-- name: GetUserProfileWithStats :one
 SELECT
-    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at, u.default_allow_download, u.role,
+    u.id, u.zitadel_id, u.username, u.display_name, u.bio, u.avatar_url, u.is_private, u.is_active, u.deleted_at, u.created_at, u.avatar_key, u.pending_avatar_key, u.pending_avatar_expires_at, u.username_changed_at, u.default_allow_download, u.role, u.banned_at, u.banned_until, u.ban_reason, u.ban_id,
     (SELECT COUNT(*) FROM follows f WHERE f.followee_id = u.id) AS follower_count,
     (SELECT COUNT(*) FROM follows f WHERE f.follower_id = u.id) AS following_count,
     EXISTS (
@@ -280,6 +357,10 @@ type GetUserProfileWithStatsRow struct {
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
 	DefaultAllowDownload   bool           `json:"default_allow_download"`
 	Role                   string         `json:"role"`
+	BannedAt               sql.NullTime   `json:"banned_at"`
+	BannedUntil            sql.NullTime   `json:"banned_until"`
+	BanReason              string         `json:"ban_reason"`
+	BanID                  uuid.NullUUID  `json:"ban_id"`
 	FollowerCount          int64          `json:"follower_count"`
 	FollowingCount         int64          `json:"following_count"`
 	IsFollowing            bool           `json:"is_following"`
@@ -309,6 +390,10 @@ func (q *Queries) GetUserProfileWithStats(ctx context.Context, arg GetUserProfil
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 		&i.FollowerCount,
 		&i.FollowingCount,
 		&i.IsFollowing,
@@ -438,7 +523,7 @@ SET is_active     = FALSE,
     pending_avatar_key = NULL,
     pending_avatar_expires_at = NULL
 WHERE id = $1
-RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
 `
 
 // Triggered by user.removed. Username is replaced with a
@@ -464,6 +549,51 @@ func (q *Queries) TombstoneUser(ctx context.Context, id uuid.UUID) (User, error)
 		&i.UsernameChangedAt,
 		&i.DefaultAllowDownload,
 		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
+	)
+	return i, err
+}
+
+const unbanUser = `-- name: UnbanUser :one
+UPDATE users
+SET banned_at = NULL,
+    banned_until = NULL,
+    ban_reason = '',
+    ban_id = NULL
+WHERE users.id = $1::uuid
+RETURNING id, zitadel_id, username, display_name, bio, avatar_url, is_private, is_active, deleted_at, created_at, avatar_key, pending_avatar_key, pending_avatar_expires_at, username_changed_at, default_allow_download, role, banned_at, banned_until, ban_reason, ban_id
+`
+
+// Clears the whole ban period. Idempotent at the row level: a clean
+// account is returned unchanged. The handler only writes an audit row
+// when it actually removed a ban.
+func (q *Queries) UnbanUser(ctx context.Context, id uuid.UUID) (User, error) {
+	row := q.db.QueryRowContext(ctx, unbanUser, id)
+	var i User
+	err := row.Scan(
+		&i.ID,
+		&i.ZitadelID,
+		&i.Username,
+		&i.DisplayName,
+		&i.Bio,
+		&i.AvatarUrl,
+		&i.IsPrivate,
+		&i.IsActive,
+		&i.DeletedAt,
+		&i.CreatedAt,
+		&i.AvatarKey,
+		&i.PendingAvatarKey,
+		&i.PendingAvatarExpiresAt,
+		&i.UsernameChangedAt,
+		&i.DefaultAllowDownload,
+		&i.Role,
+		&i.BannedAt,
+		&i.BannedUntil,
+		&i.BanReason,
+		&i.BanID,
 	)
 	return i, err
 }

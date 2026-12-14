@@ -248,6 +248,10 @@ type User struct {
 	UsernameChangedAt      sql.NullTime   `json:"username_changed_at"`
 	DefaultAllowDownload   bool           `json:"default_allow_download"`
 	Role                   string         `json:"role"`
+	BannedAt               sql.NullTime   `json:"banned_at"`
+	BannedUntil            sql.NullTime   `json:"banned_until"`
+	BanReason              string         `json:"ban_reason"`
+	BanID                  uuid.NullUUID  `json:"ban_id"`
 }
 
 type Video struct {

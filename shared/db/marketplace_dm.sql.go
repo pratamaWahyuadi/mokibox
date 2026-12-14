@@ -19,6 +19,7 @@ SELECT EXISTS (
     WHERE sender.id = $1
       AND sender.is_active = TRUE
       AND recipient.is_active = TRUE
+      AND NOT user_is_banned(recipient.banned_at, recipient.banned_until)
       AND NOT EXISTS (
           SELECT 1 FROM dm_blocks
           WHERE (blocker_id = sender.id AND blocked_id = recipient.id)

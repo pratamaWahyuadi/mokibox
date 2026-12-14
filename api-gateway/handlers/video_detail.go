@@ -171,11 +171,12 @@ func (h *VideoHandler) GetVideoDetail(c echo.Context) error {
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load video avatar URL"))
 	}
 
-	// Anonymous public detail is cacheable for a short window;
-	// authenticated responses contain per-viewer fields and
-	// must never be stored by a shared cache (#120).
+	// Anonymous public detail is revalidated on every request so a
+	// fresh ban, privacy change, or delete is reflected immediately;
+	// authenticated responses contain per-viewer fields and must
+	// never be stored by a shared cache (#120).
 	if !hasViewer {
-		c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=60")
+		c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=0, must-revalidate")
 		c.Response().Header().Add(echo.HeaderVary, "Authorization")
 	} else {
 		c.Response().Header().Set(echo.HeaderCacheControl, "private, no-store")

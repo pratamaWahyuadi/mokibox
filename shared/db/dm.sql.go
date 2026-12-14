@@ -529,6 +529,7 @@ SELECT d.device_id, d.user_id, d.identity_curve25519, d.identity_ed25519,
 FROM dm_devices d
 JOIN users u ON u.id = d.user_id
 WHERE d.user_id = $1 AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
 `
 
 func (q *Queries) GetDMTargetDevice(ctx context.Context, userID uuid.UUID) (DmDevice, error) {
@@ -598,6 +599,8 @@ SELECT EXISTS (
     WHERE sender.id = $1
       AND sender.is_active = TRUE
       AND recipient.is_active = TRUE
+      AND NOT user_is_banned(sender.banned_at, sender.banned_until)
+      AND NOT user_is_banned(recipient.banned_at, recipient.banned_until)
       AND NOT EXISTS (
           SELECT 1 FROM dm_blocks
           WHERE (blocker_id = sender.id AND blocked_id = recipient.id)

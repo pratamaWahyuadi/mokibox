@@ -240,6 +240,11 @@ FROM live_streams s
 WHERE s.id = $1
   AND s.status <> 'ended'
   AND NOT EXISTS (
+      SELECT 1 FROM users u
+      WHERE u.id = $2::uuid
+        AND user_is_banned(u.banned_at, u.banned_until)
+  )
+  AND NOT EXISTS (
       SELECT 1 FROM live_chat_bans b
       WHERE b.stream_id = $1
         AND b.user_id = $2
@@ -346,10 +351,15 @@ func (q *Queries) ListActiveLiveChatBans(ctx context.Context, streamID uuid.UUID
 }
 
 const listLiveChatMessages = `-- name: ListLiveChatMessages :many
-SELECT id, stream_id, user_id, author_name, author_username, author_role, body, client_msg_id, created_at, published_at, deleted_at, deleted_by FROM live_chat_messages
-WHERE stream_id = $1
-  AND ($2::bigint = 0 OR id < $2)
-ORDER BY id DESC
+SELECT m.id, m.stream_id, m.user_id, m.author_name, m.author_username,
+       m.author_role, m.body, m.client_msg_id, m.created_at, m.published_at,
+       m.deleted_at, m.deleted_by,
+       COALESCE(user_is_banned(u.banned_at, u.banned_until), FALSE)::boolean AS author_banned
+FROM live_chat_messages m
+LEFT JOIN users u ON u.id = m.user_id
+WHERE m.stream_id = $1
+  AND ($2::bigint = 0 OR m.id < $2)
+ORDER BY m.id DESC
 LIMIT $3
 `
 
@@ -359,17 +369,35 @@ type ListLiveChatMessagesParams struct {
 	RowLimit int32     `json:"row_limit"`
 }
 
+type ListLiveChatMessagesRow struct {
+	ID             int64         `json:"id"`
+	StreamID       uuid.UUID     `json:"stream_id"`
+	UserID         uuid.NullUUID `json:"user_id"`
+	AuthorName     string        `json:"author_name"`
+	AuthorUsername string        `json:"author_username"`
+	AuthorRole     string        `json:"author_role"`
+	Body           string        `json:"body"`
+	ClientMsgID    uuid.UUID     `json:"client_msg_id"`
+	CreatedAt      time.Time     `json:"created_at"`
+	PublishedAt    sql.NullTime  `json:"published_at"`
+	DeletedAt      sql.NullTime  `json:"deleted_at"`
+	DeletedBy      uuid.NullUUID `json:"deleted_by"`
+	AuthorBanned   bool          `json:"author_banned"`
+}
+
 // Cursor pagination: before_id = 0 means "newest". The handler reverses the
 // DESC result into chronological order and expires tombstones as {id,deleted}.
-func (q *Queries) ListLiveChatMessages(ctx context.Context, arg ListLiveChatMessagesParams) ([]LiveChatMessage, error) {
+// Messages written by an account that is now banned are returned as
+// tombstones too, without deleting the row or shifting pagination.
+func (q *Queries) ListLiveChatMessages(ctx context.Context, arg ListLiveChatMessagesParams) ([]ListLiveChatMessagesRow, error) {
 	rows, err := q.db.QueryContext(ctx, listLiveChatMessages, arg.StreamID, arg.BeforeID, arg.RowLimit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []LiveChatMessage{}
+	items := []ListLiveChatMessagesRow{}
 	for rows.Next() {
-		var i LiveChatMessage
+		var i ListLiveChatMessagesRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.StreamID,
@@ -383,6 +411,7 @@ func (q *Queries) ListLiveChatMessages(ctx context.Context, arg ListLiveChatMess
 			&i.PublishedAt,
 			&i.DeletedAt,
 			&i.DeletedBy,
+			&i.AuthorBanned,
 		); err != nil {
 			return nil, err
 		}

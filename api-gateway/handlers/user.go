@@ -528,6 +528,12 @@ func (h *UserHandler) GetUserProfile(c echo.Context) error {
 		// are deactivated vs. simply absent.
 		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
 	}
+	if shared.BanActive(row.BannedAt, row.BannedUntil) {
+		// A ban hides the whole public profile: the account is
+		// still active/deletable by its owner, but other users must
+		// not see its content or identity while the ban holds.
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
 
 	profile, err := userProfileFromDB(c.Request().Context(), h.R2, h.Cfg, db.User{
 		ID:          row.ID,
@@ -679,6 +685,10 @@ func (h *UserHandler) GetUserVideos(c echo.Context) error {
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load target user"))
 	}
 	if !target.IsActive {
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
+	// Banned users are hidden from public view
+	if shared.BanActive(target.BannedAt, target.BannedUntil) {
 		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
 	}
 

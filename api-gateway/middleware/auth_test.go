@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -428,5 +429,83 @@ func TestAuthenticateOptional_ValidTokenResolvesUser(t *testing.T) {
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || seenID != uid {
 		t.Fatalf("valid token must resolve the user: code=%d seen=%s", rec.Code, seenID)
+	}
+}
+
+func TestAuthenticate_BannedUserOnlyReachesExemptPaths(t *testing.T) {
+	uid := uuid.MustParse("123e4567-e89b-12d3-a456-426614174010")
+	now := time.Now()
+	verifier := &stubVerifier{sub: "banned-sub"}
+	store := &stubUserStore{
+		getByZitadelID: func(context.Context, string) (db.User, error) {
+			return db.User{
+				ID:        uid,
+				ZitadelID: "banned-sub",
+				IsActive:  true,
+				BannedAt:  sql.NullTime{Time: now.Add(-time.Hour), Valid: true},
+			}, nil
+		},
+	}
+
+	e := echo.New()
+	e.Use(Authenticate(AuthenticateConfig{Verifier: verifier, Queries: store}))
+	handler := func(c echo.Context) error { return c.NoContent(http.StatusOK) }
+	e.GET("/api/users/me", handler)
+	e.DELETE("/api/users/me", handler)
+	e.PUT("/api/users/me", handler)
+	e.GET("/api/users/me/ban", handler)
+	e.POST("/api/users/me/ban-appeal", handler)
+	e.GET("/api/videos/:id", handler)
+
+	cases := []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodGet, "/api/users/me", http.StatusOK},
+		{http.MethodDelete, "/api/users/me", http.StatusOK},
+		{http.MethodGet, "/api/users/me/ban", http.StatusOK},
+		{http.MethodPost, "/api/users/me/ban-appeal", http.StatusOK},
+		{http.MethodGet, "/api/videos/" + uuid.NewString(), http.StatusForbidden},
+		{http.MethodPut, "/api/users/me", http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set(echo.HeaderAuthorization, "Bearer good-token")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestAuthenticate_ExpiredBanIsNotEnforced(t *testing.T) {
+	uid := uuid.MustParse("123e4567-e89b-12d3-a456-426614174011")
+	now := time.Now()
+	verifier := &stubVerifier{sub: "expired-sub"}
+	store := &stubUserStore{
+		getByZitadelID: func(context.Context, string) (db.User, error) {
+			return db.User{
+				ID:          uid,
+				ZitadelID:   "expired-sub",
+				IsActive:    true,
+				BannedAt:    sql.NullTime{Time: now.Add(-2 * time.Hour), Valid: true},
+				BannedUntil: sql.NullTime{Time: now.Add(-time.Hour), Valid: true},
+			}, nil
+		},
+	}
+	e := echo.New()
+	e.Use(Authenticate(AuthenticateConfig{Verifier: verifier, Queries: store}))
+	e.GET("/api/videos/:id", func(c echo.Context) error { return c.NoContent(http.StatusOK) })
+
+	req := httptest.NewRequest(http.MethodGet, "/api/videos/"+uuid.NewString(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer good-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expired ban status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 }
