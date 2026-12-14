@@ -1085,3 +1085,8 @@ akun privat tidak muncul untuk anonim.
 - Backfill video READY lama yang belum punya artefak: `go run ./scripts/backfill_downloads --dry-run` lalu tanpa `--dry-run` (idempoten).
 - Endpoint: `GET /api/videos/:id/download` (auth, presigned R2 GET + `Content-Disposition` attachment, rate limit per-user), `PATCH /api/videos/:id/download-permission` (owner). `can_download` muncul di VideoObject/UserVideoItem; `allow_download` hanya untuk owner.
 - Semantik: 200/401/404/403 DOWNLOAD_DISABLED/409 DOWNLOAD_NOT_READY; tidak ada `downloads_count`; tidak pernah bocor `r2_key`/source.
+
+## Outbox cleanup R2 (#140)
+
+`marketplace_cleanup_outbox` juga dipakai hapus akun (artefak `downloads/<video_id>/`).
+Pengirimannya jalan di api-gateway walau `MARKETPLACE_ENABLED=false`.

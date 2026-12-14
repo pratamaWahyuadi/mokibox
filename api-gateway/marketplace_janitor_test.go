@@ -213,3 +213,25 @@ func TestMarketplaceCleanupRetryAtCapsBackoff(t *testing.T) {
 		t.Fatalf("multibyte truncate = %q (%d runes)", multibyte, utf8.RuneCountInString(multibyte))
 	}
 }
+
+// With Marketplace disabled the sweeper is nil, but queued rows
+// (account deletion writes them) must still be dispatched.
+func TestRunMarketplaceJanitorDispatchesWithoutSweeper(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the first tick still runs, then the loop exits
+	store := &marketplaceJanitorFakeStore{rows: []db.ListDueMarketplaceCleanupOutboxRow{
+		{ID: 1, R2Keys: []string{"downloads/x/video.mp4"}},
+	}}
+	enq := &janitorRecordingEnqueuer{}
+	runMarketplaceJanitor(ctx, store, nil, enq, time.Hour, 10)
+	if enq.calls != 1 {
+		t.Fatalf("enqueue calls = %d, want 1", enq.calls)
+	}
+}
+
+type janitorRecordingEnqueuer struct{ calls int }
+
+func (e *janitorRecordingEnqueuer) EnqueueCleanupObjects(shared.CleanupObjectsPayload) (*asynq.TaskInfo, error) {
+	e.calls++
+	return &asynq.TaskInfo{}, nil
+}

@@ -266,16 +266,14 @@ func LoadAPI() (*APIConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c.MarketplaceEnabled {
-		// runMarketplaceJanitor passes the interval to time.NewTicker and casts
-		// the batch to int32. Reject invalid values here instead of panicking
-		// or silently overflowing after startup.
-		if c.MarketplaceSweepInterval <= 0 {
-			return nil, fmt.Errorf("MARKETPLACE_SWEEP_INTERVAL must be > 0 when MARKETPLACE_ENABLED=true, got %s", c.MarketplaceSweepInterval)
-		}
-		if int64(c.MarketplaceSweepBatch) > int64(^uint32(0)>>1) {
-			return nil, fmt.Errorf("MARKETPLACE_SWEEP_BATCH must fit int32, got %d", c.MarketplaceSweepBatch)
-		}
+	// runMarketplaceJanitor always runs (cleanup outbox): it passes the
+	// interval to time.NewTicker and casts the batch to int32. Reject
+	// invalid values here instead of panicking or overflowing later.
+	if c.MarketplaceSweepInterval <= 0 {
+		return nil, fmt.Errorf("MARKETPLACE_SWEEP_INTERVAL must be > 0, got %s", c.MarketplaceSweepInterval)
+	}
+	if c.MarketplaceSweepBatch <= 0 || int64(c.MarketplaceSweepBatch) > int64(^uint32(0)>>1) {
+		return nil, fmt.Errorf("MARKETPLACE_SWEEP_BATCH must be a positive int32, got %d", c.MarketplaceSweepBatch)
 	}
 	c.MarketplaceModeratorIDs, err = envUUIDs("MARKETPLACE_MODERATOR_USER_IDS")
 	if err != nil {

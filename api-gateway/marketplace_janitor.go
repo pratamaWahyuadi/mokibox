@@ -42,17 +42,10 @@ func runMarketplaceJanitor(ctx context.Context, store marketplaceCleanupStore, s
 	defer ticker.Stop()
 
 	tick := func() {
-		swept, err := sweepMarketplaceImages(ctx, sweeper, batchSize)
-		if err != nil {
-			slog.Error("marketplace image expiry sweep failed", "err", err)
-		} else if swept > 0 {
-			slog.Info("marketplace image expiry sweep", "rows", swept)
-		}
-		expired, err := sweepMarketplaceListings(ctx, sweeper, batchSize)
-		if err != nil {
-			slog.Error("marketplace listing expiry sweep failed", "err", err)
-		} else if expired > 0 {
-			slog.Info("marketplace listing expiry sweep", "rows", expired)
+		// A nil sweeper means Marketplace is disabled. The outbox is
+		// still dispatched because account deletion writes to it.
+		if sweeper != nil {
+			sweepMarketplace(ctx, sweeper, batchSize)
 		}
 		dispatched, err := dispatchMarketplaceCleanup(ctx, store, enqueuer, batchSize)
 		if err != nil {
@@ -75,6 +68,21 @@ func runMarketplaceJanitor(ctx context.Context, store marketplaceCleanupStore, s
 		case <-ticker.C:
 			tick()
 		}
+	}
+}
+
+func sweepMarketplace(ctx context.Context, sweeper marketplaceImageSweeper, batchSize int32) {
+	swept, err := sweepMarketplaceImages(ctx, sweeper, batchSize)
+	if err != nil {
+		slog.Error("marketplace image expiry sweep failed", "err", err)
+	} else if swept > 0 {
+		slog.Info("marketplace image expiry sweep", "rows", swept)
+	}
+	expired, err := sweepMarketplaceListings(ctx, sweeper, batchSize)
+	if err != nil {
+		slog.Error("marketplace listing expiry sweep failed", "err", err)
+	} else if expired > 0 {
+		slog.Info("marketplace listing expiry sweep", "rows", expired)
 	}
 }
 

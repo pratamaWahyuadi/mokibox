@@ -234,15 +234,19 @@ func main() {
 	}
 
 	e := NewRouter(deps)
+	// The cleanup outbox is dispatched even with Marketplace disabled
+	// (account deletion writes to it); only the expiry sweeps need it.
+	var marketplaceSweeper marketplaceImageSweeper
 	if cfg.MarketplaceEnabled {
 		mh, err := handlers.NewMarketplaceHandler(queries, sqlDB, r2Client, cfg)
 		if err != nil {
 			slog.Error("api-gateway: build marketplace janitor handler", "err", err)
 			os.Exit(1)
 		}
-		go runMarketplaceJanitor(ctx, queries, mh, handlers.NewTaskEnqueuer(asynqClient),
-			cfg.MarketplaceSweepInterval, int32(cfg.MarketplaceSweepBatch))
+		marketplaceSweeper = mh
 	}
+	go runMarketplaceJanitor(ctx, queries, marketplaceSweeper, handlers.NewTaskEnqueuer(asynqClient),
+		cfg.MarketplaceSweepInterval, int32(cfg.MarketplaceSweepBatch))
 	if cfg.DME2EEEnabled {
 		go runDMJanitor(ctx, queries, time.Hour)
 	}
