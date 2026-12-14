@@ -177,6 +177,38 @@ SET is_active     = FALSE,
 WHERE id = $1
 RETURNING *;
 
+-- name: BanUser :one
+-- Applies a new ban period. Every call mints a new ban_id in the
+-- handler, so a re-ban supersedes the previous period (PR 3 closes
+-- its open appeals). banned_at uses the database clock; a NULL
+-- duration_hours means a permanent ban. The role guard keeps the
+-- single permanent admin unbannable even if a future caller forgets
+-- the handler check.
+UPDATE users
+SET banned_at = NOW(),
+    banned_until = CASE
+        WHEN sqlc.narg('duration_hours')::int IS NULL THEN NULL
+        ELSE NOW() + (sqlc.narg('duration_hours')::int * INTERVAL '1 hour')
+    END,
+    ban_reason = sqlc.arg('reason')::text,
+    ban_id = sqlc.arg('ban_id')::uuid
+WHERE users.id = sqlc.arg('id')::uuid
+  AND users.deleted_at IS NULL
+  AND users.role <> 'admin'
+RETURNING *;
+
+-- name: UnbanUser :one
+-- Clears the whole ban period. Idempotent at the row level: a clean
+-- account is returned unchanged. The handler only writes an audit row
+-- when it actually removed a ban.
+UPDATE users
+SET banned_at = NULL,
+    banned_until = NULL,
+    ban_reason = '',
+    ban_id = NULL
+WHERE users.id = sqlc.arg('id')::uuid
+RETURNING *;
+
 -- name: GetUserProfileWithStats :one
 -- Profile + follower/following counts + is_following for
 -- the requesting viewer. Returns NULL for

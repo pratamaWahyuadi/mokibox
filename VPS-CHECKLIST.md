@@ -241,3 +241,93 @@ Tidak ada perubahan GitHub/VPS yang dilakukan dari sesi perbaikan lokal ini.
 6. Moderasi chat: sebagai admin, hapus pesan di stream mana pun
    (`DELETE /api/live/streams/<id>/chat/messages/<msg_id>`) tanpa menjadi
    host/moderator. Role pesan admin harus `moderator`, bukan `host`.
+
+## 10. Verifikasi account ban (`feat/account-bans`)
+
+1. Terapkan migrasi sebelum roll gateway:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox \
+     -v ON_ERROR_STOP=1 < migrations/024_account_bans.sql
+   ```
+
+2. Pastikan kolom dan constraint ada:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "SELECT id, username, banned_at, banned_until, ban_reason, ban_id
+        FROM users WHERE banned_at IS NOT NULL;"
+   ```
+
+3. Login sebagai admin, lalu ban user percobaan dengan durasi:
+
+   ```bash
+   curl -sS -X POST "$API/api/admin/users/<user_id>/ban" \
+     -H "Authorization: Bearer <admin_token>" \
+     -H "Content-Type: application/json" \
+     -d '{"reason":"uji ban sementara","duration_hours":24}'
+   ```
+
+   Respons harus `200`, berisi `ban_id` dan `warnings` (kosong jika
+   MediaMTX/Centrifugo sehat). Ulangi dengan body
+   `{"reason":"uji ban permanen"}`; `banned_until` harus `null`.
+
+4. Sebagai user yang dibanned:
+
+   - `GET /api/users/me` → `200` dan `is_admin:false`.
+   - `GET /api/users/me/ban` → `200` dengan `is_banned:true`, reason, dan
+     `ban_id` yang sama seperti respons admin.
+   - `DELETE /api/users/me` → tetap boleh (hapus akun permanen).
+   - `GET /api/videos`, `GET /api/users/<id>`, komentar, live chat, dan
+     marketplace → `403 ACCOUNT_BANNED`.
+
+5. Dari akun lain, verifikasi konten hilang:
+
+   - Profil dan `GET /api/users/<banned_id>/videos` → `404`.
+   - Video banned tidak muncul di feed/search/hashtag/share page.
+   - Komentar banned menjadi tombstone `deleted:true` tanpa konten/author;
+     reply di bawahnya tetap terlihat dan `comments_count` tidak berubah.
+   - Jika host sedang live: stream berhenti dan koneksi chat terputus.
+   - Listing marketplace dan DM ke akun banned tidak bisa diakses/dikirim.
+
+6. Unban dan verifikasi pemulihan:
+
+   ```bash
+   curl -sS -X DELETE "$API/api/admin/users/<user_id>/ban" \
+     -H "Authorization: Bearer <admin_token>" -i
+   ```
+
+   Harus `204`; profil/konten kembali terlihat dan user bisa memanggil API
+   terautentikasi lagi. Unban akun yang sudah bersih juga `204` tanpa audit
+   baru.
+
+7. Uji ban sementara kedaluwarsa tanpa menunggu: set `banned_until` ke masa
+   lalu lewat SQL, lalu panggil API sebagai user. Middleware harus
+   mengizinkan lagi walau kolom belum dibersihkan:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "UPDATE users SET banned_until = NOW() - INTERVAL '1 minute'
+        WHERE id = '<user_id>';"
+   ```
+
+8. Cek audit:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "SELECT action, target_type, target_id, metadata, created_at
+        FROM admin_audit_log
+       WHERE action IN ('user.ban','user.unban')
+       ORDER BY created_at DESC LIMIT 10;"
+   ```
+
+9. Cek cache header anonim:
+
+   ```bash
+   curl -sSI "$API/api/videos/<video_id>" | grep -i cache-control
+   curl -sSI "$API/v/<video_id>" | grep -i cache-control
+   ```
+
+   Keduanya harus `public, max-age=0, must-revalidate` (bukan
+   `max-age=60`/`max-age=3600`). Presence `Vary: Authorization` pada detail.
+   URL presigned R2/HLS yang sudah diberikan tetap valid sampai expiry.

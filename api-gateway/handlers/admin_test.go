@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +31,8 @@ type adminReadFake struct {
 	commentErr  error
 	user        db.GetUserProfileWithStatsRow
 	userErr     error
+	target      db.User
+	targetErr   error
 	videos      []db.ListVideosByUserForAdminRow
 	videosErr   error
 	lastListArg db.ListVideosByUserForAdminParams
@@ -39,6 +43,13 @@ func (f *adminReadFake) GetVideoByID(context.Context, uuid.UUID) (db.Video, erro
 		return db.Video{}, f.videoErr
 	}
 	return f.video, nil
+}
+
+func (f *adminReadFake) GetUserByID(context.Context, uuid.UUID) (db.User, error) {
+	if f.targetErr != nil {
+		return db.User{}, f.targetErr
+	}
+	return f.target, nil
 }
 
 func (f *adminReadFake) GetCommentByID(context.Context, uuid.UUID) (db.GetCommentByIDRow, error) {
@@ -68,11 +79,15 @@ type adminTxFake struct {
 	countFn       func(ctx context.Context, id uuid.UUID) (int32, error)
 	deleteFn      func(ctx context.Context, id uuid.UUID) error
 	decrementFn   func(ctx context.Context, arg db.DecrementCommentsCountByParams) error
+	banFn         func(ctx context.Context, arg db.BanUserParams) (db.User, error)
+	unbanFn       func(ctx context.Context, id uuid.UUID) (db.User, error)
 	auditFn       func(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
 
 	markDeletedArgs *db.MarkVideoDeletedParams
 	deletedComment  *uuid.UUID
 	decrementArgs   *db.DecrementCommentsCountByParams
+	banArgs         *db.BanUserParams
+	unbanArgs       *uuid.UUID
 	audits          []db.InsertAdminAuditParams
 }
 
@@ -115,6 +130,39 @@ func (f *adminTxFake) InsertAdminAudit(ctx context.Context, arg db.InsertAdminAu
 	return db.AdminAuditLog{}, nil
 }
 
+func (f *adminTxFake) BanUser(ctx context.Context, arg db.BanUserParams) (db.User, error) {
+	f.banArgs = &arg
+	if f.banFn != nil {
+		return f.banFn(ctx, arg)
+	}
+	now := time.Now().UTC()
+	row := db.User{
+		ID:          arg.ID,
+		Username:    "target",
+		Role:        "user",
+		IsActive:    true,
+		BannedAt:    sql.NullTime{Time: now, Valid: true},
+		BanReason:   arg.Reason,
+		BanID:       uuid.NullUUID{UUID: arg.BanID, Valid: true},
+		BannedUntil: sql.NullTime{},
+	}
+	if arg.DurationHours.Valid {
+		row.BannedUntil = sql.NullTime{
+			Time:  now.Add(time.Duration(arg.DurationHours.Int32) * time.Hour),
+			Valid: true,
+		}
+	}
+	return row, nil
+}
+
+func (f *adminTxFake) UnbanUser(ctx context.Context, id uuid.UUID) (db.User, error) {
+	f.unbanArgs = &id
+	if f.unbanFn != nil {
+		return f.unbanFn(ctx, id)
+	}
+	return db.User{ID: id, Username: "target", Role: "user", IsActive: true}, nil
+}
+
 type adminRunnerFake struct{ tx *adminTxFake }
 
 func (r adminRunnerFake) Run(ctx context.Context, fn func(adminTxStore) error) error {
@@ -123,6 +171,26 @@ func (r adminRunnerFake) Run(ctx context.Context, fn func(adminTxStore) error) e
 
 type adminQueueFake struct {
 	cleanup []shared.CleanupVideoPayload
+}
+
+type adminLiveFake struct {
+	calls []uuid.UUID
+	err   error
+}
+
+func (f *adminLiveFake) StopStreamsForHost(_ context.Context, hostUserID uuid.UUID) error {
+	f.calls = append(f.calls, hostUserID)
+	return f.err
+}
+
+type adminChatFake struct {
+	calls []string
+	err   error
+}
+
+func (f *adminChatFake) Disconnect(_ context.Context, userID string) error {
+	f.calls = append(f.calls, userID)
+	return f.err
 }
 
 func (q *adminQueueFake) EnqueueTranscode(shared.TranscodeVideoPayload) (*asynq.TaskInfo, error) {
@@ -407,5 +475,188 @@ func TestAdminCannotDeleteOwnAccountViaAPI(t *testing.T) {
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("admin self-delete status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminBanUserAppliesPeriodSideEffectsAndAudit(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	store := &adminReadFake{target: db.User{ID: targetID, Username: "target", Role: "user", IsActive: true}}
+	tx := &adminTxFake{}
+	live := &adminLiveFake{}
+	chat := &adminChatFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	h.Live = live
+	h.Chat = chat
+	e := newAdminTestEcho(admin, http.MethodPost, "/api/admin/users/:id/ban", h.BanUser, true)
+
+	body := `{"reason":"spam","duration_hours":24}`
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/"+targetID.String()+"/ban", strings.NewReader(body))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data adminBanResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.UserID != targetID || env.Data.Reason != "spam" {
+		t.Fatalf("unexpected ban response: %+v", env.Data)
+	}
+	if env.Data.BannedUntil == nil {
+		t.Fatal("timed ban must carry banned_until")
+	}
+	if len(env.Data.Warnings) != 0 {
+		t.Fatalf("warnings = %v, want empty", env.Data.Warnings)
+	}
+	if tx.banArgs == nil || tx.banArgs.ID != targetID || tx.banArgs.Reason != "spam" ||
+		!tx.banArgs.DurationHours.Valid || tx.banArgs.DurationHours.Int32 != 24 {
+		t.Fatalf("BanUser args = %+v", tx.banArgs)
+	}
+	if tx.banArgs.BanID != env.Data.BanID {
+		t.Fatalf("ban id response=%s args=%s", env.Data.BanID, tx.banArgs.BanID)
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "user.ban" {
+		t.Fatalf("audits = %+v, want one user.ban", tx.audits)
+	}
+	if len(live.calls) != 1 || live.calls[0] != targetID {
+		t.Fatalf("live stop calls = %v, want %s", live.calls, targetID)
+	}
+	if len(chat.calls) != 1 || chat.calls[0] != targetID.String() {
+		t.Fatalf("chat disconnect calls = %v, want %s", chat.calls, targetID)
+	}
+}
+
+func TestAdminBanUserWarningsDoNotUndoCommittedBan(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	store := &adminReadFake{target: db.User{ID: targetID, Username: "target", Role: "user", IsActive: true}}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	h.Live = &adminLiveFake{err: errors.New("mediamtx down")}
+	h.Chat = &adminChatFake{err: errors.New("centrifugo down")}
+	e := newAdminTestEcho(admin, http.MethodPost, "/api/admin/users/:id/ban", h.BanUser, true)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/"+targetID.String()+"/ban", strings.NewReader(`{"reason":"abuse"}`))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data adminBanResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.BannedUntil != nil {
+		t.Fatalf("permanent ban must have null banned_until, got %v", env.Data.BannedUntil)
+	}
+	if len(env.Data.Warnings) != 2 {
+		t.Fatalf("warnings = %v, want both side-effect warnings", env.Data.Warnings)
+	}
+	if tx.banArgs == nil || tx.banArgs.DurationHours.Valid {
+		t.Fatalf("permanent BanUser args = %+v", tx.banArgs)
+	}
+}
+
+func TestAdminBanAdminAndInvalidDurationRejected(t *testing.T) {
+	admin := adminUser()
+	store := &adminReadFake{target: admin}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodPost, "/api/admin/users/:id/ban", h.BanUser, true)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/users/"+admin.ID.String()+"/ban", strings.NewReader(`{"reason":"nope"}`))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("admin self-ban status = %d, want 403; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.banArgs != nil {
+		t.Fatal("forbidden ban must not enter the transaction")
+	}
+
+	targetID := uuid.New()
+	store.target = db.User{ID: targetID, Username: "target", Role: "user", IsActive: true}
+	req = httptest.NewRequest(http.MethodPost, "/api/admin/users/"+targetID.String()+"/ban", strings.NewReader(`{"reason":"x","duration_hours":0}`))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("zero duration status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.banArgs != nil {
+		t.Fatal("invalid request must not enter the transaction")
+	}
+}
+
+func TestAdminUnbanClearsPeriodAndAudits(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	oldBanID := uuid.New()
+	until := time.Now().Add(24 * time.Hour)
+	store := &adminReadFake{target: db.User{
+		ID: targetID, Username: "target", Role: "user", IsActive: true,
+		BannedAt:    sql.NullTime{Time: time.Now().Add(-time.Hour), Valid: true},
+		BannedUntil: sql.NullTime{Time: until, Valid: true},
+		BanReason:   "spam",
+		BanID:       uuid.NullUUID{UUID: oldBanID, Valid: true},
+	}}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/admin/users/:id/ban", h.UnbanUser, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/users/"+targetID.String()+"/ban", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.unbanArgs == nil || *tx.unbanArgs != targetID {
+		t.Fatalf("UnbanUser call = %v, want %s", tx.unbanArgs, targetID)
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "user.unban" {
+		t.Fatalf("audits = %+v, want one user.unban", tx.audits)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(tx.audits[0].Metadata, &meta); err != nil {
+		t.Fatalf("audit metadata: %v", err)
+	}
+	if meta["old_ban_id"] != oldBanID.String() || meta["old_reason"] != "spam" {
+		t.Fatalf("audit metadata = %v", meta)
+	}
+}
+
+func TestAdminUnbanCleanAccountIsNoop(t *testing.T) {
+	admin := adminUser()
+	targetID := uuid.New()
+	store := &adminReadFake{target: db.User{ID: targetID, Username: "target", Role: "user", IsActive: true}}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodDelete, "/api/admin/users/:id/ban", h.UnbanUser, true)
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/admin/users/"+targetID.String()+"/ban", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.unbanArgs != nil || len(tx.audits) != 0 {
+		t.Fatalf("clean account must not write: unban=%v audits=%+v", tx.unbanArgs, tx.audits)
 	}
 }

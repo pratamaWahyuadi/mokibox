@@ -187,9 +187,27 @@ type AuthenticateConfig struct {
 
 // resolveUser validates the bearer token on the request,
 // resolves the local *db.User, and stores it on the Echo
+// banExemptPath returns true if the request path is exempt
+// from ban enforcement. Exempt paths: GET /api/users/me,
+// DELETE /api/users/me, GET /api/users/me/ban,
+// POST /api/users/me/ban-appeal.
+func banExemptPath(c echo.Context) bool {
+	path := c.Path()
+	method := c.Request().Method
+	switch path {
+	case "/api/users/me":
+		return method == "GET" || method == "DELETE"
+	case "/api/users/me/ban":
+		return method == "GET"
+	case "/api/users/me/ban-appeal":
+		return method == "POST"
+	}
+	return false
+}
+
 // context. It returns an already-written 401/500 response
 // error when the token is missing, malformed, invalid, or
-// the user cannot be resolved / is inactive; nil means
+// the user cannot be resolved / is inactive / is banned; nil means
 // the context now carries the user.
 func resolveUser(c echo.Context, cfg AuthenticateConfig) error {
 	rawToken, err := extractBearer(c)
@@ -215,6 +233,11 @@ func resolveUser(c echo.Context, cfg AuthenticateConfig) error {
 		// user.deactivated is the only place that
 		// flips this flag.
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "user is inactive"))
+	}
+
+	// Check for active ban (unless path is exempt)
+	if shared.BanActive(user.BannedAt, user.BannedUntil) && !banExemptPath(c) {
+		return shared.RespondError(c, shared.Wrap(shared.ErrAccountBanned, "account is banned"))
 	}
 
 	// Hand the resolved user to downstream handlers

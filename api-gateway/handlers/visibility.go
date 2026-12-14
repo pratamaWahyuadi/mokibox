@@ -108,6 +108,9 @@ func assertOwnerActiveVisible(ctx context.Context, store visibilityStore, ownerI
 	if !owner.IsActive {
 		return shared.Wrap(shared.ErrNotFound, "video not found")
 	}
+	if shared.BanActive(owner.BannedAt, owner.BannedUntil) {
+		return shared.Wrap(shared.ErrNotFound, "video not found")
+	}
 	if owner.IsPrivate {
 		following, ferr := store.IsFollowing(ctx, db.IsFollowingParams{
 			FollowerID: viewerID,

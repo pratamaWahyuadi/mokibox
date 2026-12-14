@@ -25,6 +25,7 @@ SELECT
     u.is_private
 FROM users u
 WHERE u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($1::uuid IS NULL OR u.id <> $1::uuid)
   AND (u.username ILIKE '%' || $2::text || '%' OR u.display_name ILIKE '%' || $2::text || '%')
 ORDER BY
@@ -124,6 +125,7 @@ JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'
   AND v.deleted_at IS NULL
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (v.title ILIKE '%' || $2::text || '%' OR v.description ILIKE '%' || $2::text || '%')
   AND (u.is_private = FALSE
        OR u.id = $1::uuid

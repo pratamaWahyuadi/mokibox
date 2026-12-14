@@ -22,6 +22,7 @@ JOIN users u ON u.id = v.user_id
 WHERE vh.hashtag_id = $1
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = $2::uuid
        OR EXISTS (
@@ -103,6 +104,7 @@ JOIN users u ON u.id = v.user_id
 WHERE v.created_at >= NOW() - INTERVAL '24 hours'
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = $1::uuid
        OR EXISTS (
@@ -219,6 +221,7 @@ JOIN users u ON u.id = v.user_id
 WHERE vh.hashtag_id = $2::uuid
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = $1::uuid
        OR EXISTS (
@@ -335,6 +338,7 @@ JOIN users u ON u.id = v.user_id
 WHERE h.name LIKE $1::text || '%'
   AND v.status = 'READY'
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR v.user_id = $2::uuid
        OR EXISTS (

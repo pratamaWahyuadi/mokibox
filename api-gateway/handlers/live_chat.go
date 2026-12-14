@@ -41,7 +41,7 @@ type liveChatStore interface {
 	GetLiveChatMessageByClientID(ctx context.Context, arg db.GetLiveChatMessageByClientIDParams) (db.LiveChatMessage, error)
 	InsertLiveChatMessage(ctx context.Context, arg db.InsertLiveChatMessageParams) (db.LiveChatMessage, error)
 	MarkLiveChatMessagePublished(ctx context.Context, arg db.MarkLiveChatMessagePublishedParams) (db.LiveChatMessage, error)
-	ListLiveChatMessages(ctx context.Context, arg db.ListLiveChatMessagesParams) ([]db.LiveChatMessage, error)
+	ListLiveChatMessages(ctx context.Context, arg db.ListLiveChatMessagesParams) ([]db.ListLiveChatMessagesRow, error)
 	GetLiveChatMessage(ctx context.Context, arg db.GetLiveChatMessageParams) (db.LiveChatMessage, error)
 	SoftDeleteLiveChatMessage(ctx context.Context, arg db.SoftDeleteLiveChatMessageParams) (db.LiveChatMessage, error)
 	GetActiveLiveChatBan(ctx context.Context, arg db.GetActiveLiveChatBanParams) (db.LiveChatBan, error)
@@ -945,11 +945,24 @@ func liveChatMessageFromDB(message db.LiveChatMessage) liveChatMessageJSON {
 	}
 }
 
-func liveChatHistoryItem(message db.LiveChatMessage) any {
-	if message.DeletedAt.Valid {
+func liveChatHistoryItem(message db.ListLiveChatMessagesRow) any {
+	if message.DeletedAt.Valid || message.AuthorBanned {
 		return liveChatTombstoneJSON{ID: message.ID, Deleted: true}
 	}
-	return liveChatMessageFromDB(message)
+	return liveChatMessageFromDB(db.LiveChatMessage{
+		ID:             message.ID,
+		StreamID:       message.StreamID,
+		UserID:         message.UserID,
+		AuthorName:     message.AuthorName,
+		AuthorUsername: message.AuthorUsername,
+		AuthorRole:     message.AuthorRole,
+		Body:           message.Body,
+		ClientMsgID:    message.ClientMsgID,
+		CreatedAt:      message.CreatedAt,
+		PublishedAt:    message.PublishedAt,
+		DeletedAt:      message.DeletedAt,
+		DeletedBy:      message.DeletedBy,
+	})
 }
 
 func liveChatBanFromRow(row db.ListActiveLiveChatBansRow) liveChatBanJSON {

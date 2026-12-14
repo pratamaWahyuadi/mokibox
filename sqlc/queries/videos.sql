@@ -98,6 +98,7 @@ SELECT
 FROM videos v
 JOIN users u ON u.id = v.user_id
 WHERE v.id = $1
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
 LIMIT 1;
 
 -- name: GetVideoStatusByID :one
@@ -186,6 +187,7 @@ JOIN users u ON u.id = v.user_id
 WHERE v.status = 'READY'
   AND (sqlc.narg('viewer_id')::uuid IS NULL OR v.user_id <> sqlc.narg('viewer_id')::uuid)
   AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND (u.is_private = FALSE
        OR EXISTS (
            SELECT 1 FROM follows f

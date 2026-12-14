@@ -396,6 +396,7 @@ FROM marketplace_listings l
 JOIN users buyer ON buyer.id = $2 AND buyer.is_active = TRUE
 JOIN users seller ON seller.id = l.seller_user_id AND seller.is_active = TRUE
 WHERE l.id = $1 AND l.status = 'active' AND l.expires_at > NOW() AND l.seller_user_id <> $2
+  AND NOT user_is_banned(seller.banned_at, seller.banned_until)
   AND NOT EXISTS (
       SELECT 1 FROM marketplace_contacts c
       WHERE c.listing_id = l.id AND c.buyer_user_id = $2 AND c.revoked_at IS NOT NULL
@@ -430,6 +431,7 @@ JOIN marketplace_categories c ON c.slug = l.category_slug
 WHERE l.id = $1
   AND (l.status IN ('active', 'sold') OR l.seller_user_id = $2)
   AND (l.expires_at > NOW() OR l.seller_user_id = $2 OR l.status <> 'active')
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
 `
 
 type GetMarketplaceListingParams struct {
@@ -592,6 +594,7 @@ FROM marketplace_listings l
 JOIN users buyer ON buyer.id = $2 AND buyer.is_active = TRUE
 JOIN users seller ON seller.id = $3 AND seller.is_active = TRUE
 WHERE l.id = $1 AND l.status = 'active' AND l.expires_at > NOW() AND l.seller_user_id = $3
+  AND NOT user_is_banned(seller.banned_at, seller.banned_until)
 ON CONFLICT (listing_id, buyer_user_id) DO NOTHING
 `
 
@@ -618,6 +621,7 @@ JOIN users buyer ON buyer.id = $1 AND buyer.is_active = TRUE
 WHERE l.id = $2
   AND l.status = 'active'
   AND l.expires_at > NOW()
+  AND NOT user_is_banned(seller.banned_at, seller.banned_until)
   AND l.seller_user_id <> $1
 ON CONFLICT (user_id, listing_id) DO NOTHING
 `
@@ -644,6 +648,7 @@ JOIN users reporter ON reporter.id = $1 AND reporter.is_active = TRUE
 WHERE l.id = $4
   AND l.status = 'active'
   AND l.expires_at > NOW()
+  AND NOT user_is_banned(seller.banned_at, seller.banned_until)
   AND l.seller_user_id <> $1
 ON CONFLICT (listing_id, reporter_user_id) DO NOTHING
 `
@@ -677,6 +682,7 @@ SELECT EXISTS (
     WHERE l.id = $2
       AND l.status = 'active'
       AND l.expires_at > NOW()
+      AND NOT user_is_banned(seller.banned_at, seller.banned_until)
       AND l.seller_user_id <> $1
 )
 `
@@ -702,6 +708,7 @@ SELECT EXISTS (
     WHERE l.id = $2
       AND l.status = 'active'
       AND l.expires_at > NOW()
+      AND NOT user_is_banned(seller.banned_at, seller.banned_until)
       AND l.seller_user_id <> $1
 )
 `
@@ -837,6 +844,7 @@ JOIN marketplace_listings l ON l.id = f.listing_id AND l.status = 'active' AND l
 JOIN users u ON u.id = l.seller_user_id AND u.is_active = TRUE
 JOIN marketplace_categories c ON c.slug = l.category_slug
 WHERE f.user_id = $1
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($2::timestamptz IS NULL
        OR (l.created_at, l.id) <
           ($2::timestamptz, $3::uuid))
@@ -1082,6 +1090,7 @@ JOIN users u ON u.id = l.seller_user_id AND u.is_active = TRUE
 JOIN marketplace_categories c ON c.slug = l.category_slug
 WHERE l.status = 'active'
   AND l.expires_at > NOW()
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($5::text IS NULL OR l.category_slug = $5)
   AND ($6::text IS NULL OR lower(l.city) = lower($6))
   AND ($7::text IS NULL
@@ -1217,6 +1226,7 @@ JOIN users u ON u.id = l.seller_user_id AND u.is_active = TRUE
 JOIN marketplace_categories c ON c.slug = l.category_slug
 WHERE l.seller_user_id = $2
   AND l.status = 'active' AND l.expires_at > NOW()
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($3::timestamptz IS NULL
        OR (l.created_at, l.id) <
           ($3::timestamptz, $4::uuid))

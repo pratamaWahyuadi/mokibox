@@ -53,7 +53,8 @@ func (q *Queries) DeleteCommentsByUser(ctx context.Context, userID uuid.UUID) er
 }
 
 const getCommentByID = `-- name: GetCommentByID :one
-SELECT c.id, c.video_id, c.user_id, c.parent_id, c.content, c.created_at, u.username, u.display_name, u.avatar_url, u.avatar_key, u.is_private
+SELECT c.id, c.video_id, c.user_id, c.parent_id, c.content, c.created_at, u.username, u.display_name, u.avatar_url, u.avatar_key, u.is_private,
+       user_is_banned(u.banned_at, u.banned_until) AS author_banned
 FROM comments c
 JOIN users u ON u.id = c.user_id
 WHERE c.id = $1
@@ -61,17 +62,18 @@ LIMIT 1
 `
 
 type GetCommentByIDRow struct {
-	ID          uuid.UUID      `json:"id"`
-	VideoID     uuid.UUID      `json:"video_id"`
-	UserID      uuid.UUID      `json:"user_id"`
-	ParentID    uuid.NullUUID  `json:"parent_id"`
-	Content     string         `json:"content"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Username    string         `json:"username"`
-	DisplayName sql.NullString `json:"display_name"`
-	AvatarUrl   sql.NullString `json:"avatar_url"`
-	AvatarKey   sql.NullString `json:"avatar_key"`
-	IsPrivate   bool           `json:"is_private"`
+	ID           uuid.UUID      `json:"id"`
+	VideoID      uuid.UUID      `json:"video_id"`
+	UserID       uuid.UUID      `json:"user_id"`
+	ParentID     uuid.NullUUID  `json:"parent_id"`
+	Content      string         `json:"content"`
+	CreatedAt    time.Time      `json:"created_at"`
+	Username     string         `json:"username"`
+	DisplayName  sql.NullString `json:"display_name"`
+	AvatarUrl    sql.NullString `json:"avatar_url"`
+	AvatarKey    sql.NullString `json:"avatar_key"`
+	IsPrivate    bool           `json:"is_private"`
+	AuthorBanned bool           `json:"author_banned"`
 }
 
 func (q *Queries) GetCommentByID(ctx context.Context, id uuid.UUID) (GetCommentByIDRow, error) {
@@ -89,6 +91,7 @@ func (q *Queries) GetCommentByID(ctx context.Context, id uuid.UUID) (GetCommentB
 		&i.AvatarUrl,
 		&i.AvatarKey,
 		&i.IsPrivate,
+		&i.AuthorBanned,
 	)
 	return i, err
 }
@@ -142,7 +145,8 @@ SELECT
     u.display_name,
     u.avatar_url,
     u.avatar_key,
-    u.is_private
+    u.is_private,
+    user_is_banned(u.banned_at, u.banned_until) AS author_banned
 FROM comments c
 JOIN users u ON u.id = c.user_id
 WHERE c.video_id = $1
@@ -160,21 +164,22 @@ type ListCommentsByVideoParams struct {
 }
 
 type ListCommentsByVideoRow struct {
-	ID          uuid.UUID      `json:"id"`
-	VideoID     uuid.UUID      `json:"video_id"`
-	UserID      uuid.UUID      `json:"user_id"`
-	ParentID    uuid.NullUUID  `json:"parent_id"`
-	Content     string         `json:"content"`
-	CreatedAt   time.Time      `json:"created_at"`
-	Username    string         `json:"username"`
-	DisplayName sql.NullString `json:"display_name"`
-	AvatarUrl   sql.NullString `json:"avatar_url"`
-	AvatarKey   sql.NullString `json:"avatar_key"`
-	IsPrivate   bool           `json:"is_private"`
+	ID           uuid.UUID      `json:"id"`
+	VideoID      uuid.UUID      `json:"video_id"`
+	UserID       uuid.UUID      `json:"user_id"`
+	ParentID     uuid.NullUUID  `json:"parent_id"`
+	Content      string         `json:"content"`
+	CreatedAt    time.Time      `json:"created_at"`
+	Username     string         `json:"username"`
+	DisplayName  sql.NullString `json:"display_name"`
+	AvatarUrl    sql.NullString `json:"avatar_url"`
+	AvatarKey    sql.NullString `json:"avatar_key"`
+	IsPrivate    bool           `json:"is_private"`
+	AuthorBanned bool           `json:"author_banned"`
 }
 
 // Flat list of comments for a video, cursor pagination.
-// Joins user for author info.
+// Joins user for author info. Includes ban status for tombstone rendering.
 func (q *Queries) ListCommentsByVideo(ctx context.Context, arg ListCommentsByVideoParams) ([]ListCommentsByVideoRow, error) {
 	rows, err := q.db.QueryContext(ctx, listCommentsByVideo,
 		arg.VideoID,
@@ -201,6 +206,7 @@ func (q *Queries) ListCommentsByVideo(ctx context.Context, arg ListCommentsByVid
 			&i.AvatarUrl,
 			&i.AvatarKey,
 			&i.IsPrivate,
+			&i.AuthorBanned,
 		); err != nil {
 			return nil, err
 		}

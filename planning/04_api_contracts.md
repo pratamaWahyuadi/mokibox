@@ -786,7 +786,9 @@ Authorization: Bearer <access_token>
 ```
 
 Cache:
-- Anonymous `200`: `Cache-Control: public, max-age=60` + `Vary: Authorization`.
+- Anonymous `200`: `Cache-Control: public, max-age=0, must-revalidate` + `Vary: Authorization`.
+  Max-age 0 memaksa revalidasi setiap request supaya ban/hapus/perubahan
+  privasi langsung terlihat; URL presigned R2/HLS tetap valid sampai expiry-nya.
 - Login `200`: `Cache-Control: private, no-store`.
 - Error: `Cache-Control: no-store`.
 
@@ -836,11 +838,13 @@ Halaman **Open Graph** publik untuk pratinjau tautan (issue #120). Bukan endpoin
 - Semua teks user di-escape HTML (anti-XSS).
 - `og:image` menunjuk ke `GET /v/:id/thumbnail` (URL stabil, bukan presigned R2).
 - Jika `PUBLIC_APP_URL` di-set, manusia diarahkan ke SPA (`PUBLIC_APP_URL/v/:id`) lewat JavaScript; crawler tetap mendapat metadata karena tidak menjalankan JS.
-- `Cache-Control: public, max-age=60` pada `200`; `no-store` pada `404`.
+- `Cache-Control: public, max-age=0, must-revalidate` pada `200`; `no-store` pada `404`.
+  Revalidasi wajib membuat ban/hapus akun langsung berlaku walau halaman
+  pernah di-cache browser/CDN.
 
 ### `GET /v/:id/thumbnail`
 
-Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=60` (pendek dan tanpa `immutable`: proxy cache di edge mematuhinya, sehingga video yang menjadi privat/dihapus hilang dalam 60 detik) dengan `ETag` kuat; `HEAD` didukung pada `/v/:id` dan `/v/:id/thumbnail`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
+Thumbnail stabil untuk `og:image`. Anonymous, aturan visibilitas sama dengan `/v/:id`. Me-stream JPEG dari R2. `200` memakai `Cache-Control: public, max-age=0, must-revalidate` (tanpa `immutable`, agar akun yang dibanned, video yang menjadi privat, atau dihapus tidak tersaji lama dari cache) dengan `ETag` kuat; `HEAD` didukung pada `/v/:id` dan `/v/:id/thumbnail`; `404` (tidak ada/ tidak boleh dilihat / tanpa thumbnail) memakai `no-store`.
 
 ---
 

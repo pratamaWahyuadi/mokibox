@@ -103,6 +103,10 @@ func (h *UserHandler) FollowUser(c echo.Context) error {
 		// accounts have been deactivated.
 		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
 	}
+	if shared.BanActive(target.BannedAt, target.BannedUntil) {
+		// A banned account cannot gain new followers while hidden.
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
 
 	if err := h.Queries.FollowUser(ctx, db.FollowUserParams{
 		FollowerID: currentUser.ID,
@@ -362,6 +366,9 @@ func (h *UserHandler) assertCanSeeFollowList(c echo.Context, viewerID, targetID 
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "load user"))
 	}
 	if !target.IsActive {
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
+	}
+	if shared.BanActive(target.BannedAt, target.BannedUntil) {
 		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "user not found"))
 	}
 	if targetID == viewerID {

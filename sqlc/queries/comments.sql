@@ -9,7 +9,8 @@ VALUES ($1, $2, $3, $4)
 RETURNING *;
 
 -- name: GetCommentByID :one
-SELECT c.*, u.username, u.display_name, u.avatar_url, u.avatar_key, u.is_private
+SELECT c.*, u.username, u.display_name, u.avatar_url, u.avatar_key, u.is_private,
+       user_is_banned(u.banned_at, u.banned_until) AS author_banned
 FROM comments c
 JOIN users u ON u.id = c.user_id
 WHERE c.id = $1
@@ -17,7 +18,7 @@ LIMIT 1;
 
 -- name: ListCommentsByVideo :many
 -- Flat list of comments for a video, cursor pagination.
--- Joins user for author info.
+-- Joins user for author info. Includes ban status for tombstone rendering.
 SELECT
     c.id,
     c.video_id,
@@ -29,7 +30,8 @@ SELECT
     u.display_name,
     u.avatar_url,
     u.avatar_key,
-    u.is_private
+    u.is_private,
+    user_is_banned(u.banned_at, u.banned_until) AS author_banned
 FROM comments c
 JOIN users u ON u.id = c.user_id
 WHERE c.video_id = $1

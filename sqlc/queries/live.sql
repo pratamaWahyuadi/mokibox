@@ -6,19 +6,25 @@ VALUES ($1, $2, $3)
 RETURNING *;
 
 -- name: GetLiveStream :one
-SELECT * FROM live_streams WHERE id = $1;
+SELECT s.* FROM live_streams s
+JOIN users u ON u.id = s.host_user_id
+WHERE s.id = $1
+  AND NOT user_is_banned(u.banned_at, u.banned_until);
 
 -- name: GetLiveStreamByPath :one
 SELECT s.* FROM live_streams s
 JOIN users u ON u.id = s.host_user_id AND u.is_active = TRUE
-WHERE s.path = $1;
+WHERE s.path = $1
+  AND NOT user_is_banned(u.banned_at, u.banned_until);
 
 -- name: ListActiveLiveStreams :many
 SELECT s.id, s.host_user_id, s.path, s.title, s.status, s.created_at, s.ended_at,
        u.username, u.display_name
 FROM live_streams s
 JOIN users u ON u.id = s.host_user_id
-WHERE s.status <> 'ended' AND u.is_active = TRUE
+WHERE s.status <> 'ended'
+  AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
 ORDER BY s.created_at DESC
 LIMIT $1;
 
@@ -28,6 +34,7 @@ SELECT s.id, s.host_user_id, s.path, s.title, s.status, s.created_at, s.ended_at
 FROM live_streams s
 JOIN users u ON u.id = s.host_user_id
 WHERE u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
 ORDER BY s.created_at DESC
 LIMIT $1;
 
@@ -36,7 +43,9 @@ SELECT s.id, s.host_user_id, s.path, s.title, s.status, s.created_at, s.ended_at
        u.username, u.display_name
 FROM live_streams s
 JOIN users u ON u.id = s.host_user_id
-WHERE s.id = $1;
+WHERE s.id = $1
+  AND u.is_active = TRUE
+  AND NOT user_is_banned(u.banned_at, u.banned_until);
 
 -- name: EndLiveStream :one
 UPDATE live_streams

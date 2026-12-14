@@ -46,12 +46,11 @@ import (
 // the gateway.
 const shareThumbnailMaxBytes int64 = 5 * 1024 * 1024
 
-// shareThumbnailCacheControl matches the share page's 60 seconds.
-// The thumbnail lives at a stable URL and the edge proxy honours
-// max-age, so this value is how long a deleted or newly private
-// video stays visible (#144, #149). Crawlers fetch it rarely and
-// the strong ETag keeps revalidation cheap (304).
-const shareThumbnailCacheControl = "public, max-age=60"
+// shareThumbnailCacheControl keeps the stable URL shareable while
+// forcing revalidation: a ban or delete must stop the thumbnail from
+// being served from a browser/CDN cache. The strong ETag keeps the
+// revalidation cheap (304).
+const shareThumbnailCacheControl = "public, max-age=0, must-revalidate"
 
 // SharePage serves the Open Graph HTML for a public video.
 // It never returns metadata for a video the anonymous public
@@ -81,7 +80,7 @@ func (h *VideoHandler) SharePage(c echo.Context) error {
 
 	width, height := h.shareThumbnailSize(c.Request().Context(), row)
 	body := h.renderShareHTML(videoID, row, width, height)
-	c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=60")
+	c.Response().Header().Set(echo.HeaderCacheControl, "public, max-age=0, must-revalidate")
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.HTMLBlob(http.StatusOK, body)
 }

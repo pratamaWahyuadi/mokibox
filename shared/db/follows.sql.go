@@ -150,6 +150,7 @@ SELECT
 FROM follows f
 JOIN users u ON u.id = f.follower_id
 WHERE f.followee_id = $2
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($3::timestamptz IS NULL
        OR (f.created_at, f.follower_id) < ($3::timestamptz, $4::uuid))
 ORDER BY f.created_at DESC, f.follower_id DESC
@@ -227,6 +228,7 @@ SELECT
 FROM follows f
 JOIN users u ON u.id = f.followee_id
 WHERE f.follower_id = $1
+  AND NOT user_is_banned(u.banned_at, u.banned_until)
   AND ($2::timestamptz IS NULL
        OR (f.created_at, f.followee_id) < ($2::timestamptz, $3::uuid))
 ORDER BY f.created_at DESC, f.followee_id DESC

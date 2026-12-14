@@ -737,6 +737,61 @@ func TestListComments_CursorPagination(t *testing.T) {
 	}
 }
 
+func TestListComments_BannedAuthorBecomesTombstoneButReplyStays(t *testing.T) {
+	now := time.Date(2026, 9, 6, 12, 0, 0, 0, time.UTC)
+	bannedCommentID := uuid.New()
+	replyID := uuid.New()
+	rows := []db.ListCommentsByVideoRow{
+		{
+			ID: replyID, VideoID: testVideoID, UserID: testViewerID,
+			ParentID: uuid.NullUUID{UUID: bannedCommentID, Valid: true},
+			Content:  "reply still visible", CreatedAt: now,
+			Username: "viewer", IsPrivate: false,
+		},
+		{
+			ID: bannedCommentID, VideoID: testVideoID, UserID: testOwnerID,
+			Content:      "bad content",
+			CreatedAt:    now.Add(-time.Minute),
+			Username:     "banned",
+			AuthorBanned: true,
+		},
+	}
+	store := &stubSocialStore{
+		getVideoByID: func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },
+		getUserByID:  func(ctx context.Context, id uuid.UUID) (db.User, error) { return activePublicOwner(), nil },
+		listCommentsByVideo: func(ctx context.Context, arg db.ListCommentsByVideoParams) ([]db.ListCommentsByVideoRow, error) {
+			return rows, nil
+		},
+	}
+	runner := &stubTxRunner{tx: &stubSocialTx{}}
+	sh := newSocialHandlerForTest(store, runner)
+	e := newSocialTestEcho(store, runner, viewerUser(), http.MethodGet, "/api/videos/:id/comments", sh.ListComments)
+
+	rec := doJSON(e, http.MethodGet, "/api/videos/"+testVideoID.String()+"/comments?limit=5", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data []CommentObject `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(env.Data) != 2 {
+		t.Fatalf("items = %d, want 2", len(env.Data))
+	}
+	tombstone, reply := env.Data[1], env.Data[0]
+	if !tombstone.Deleted || tombstone.Content != "" || tombstone.User != nil {
+		t.Fatalf("banned author was not tombstoned: %+v", tombstone)
+	}
+	if tombstone.ID != bannedCommentID {
+		t.Fatalf("tombstone id = %s, want %s", tombstone.ID, bannedCommentID)
+	}
+	if reply.Deleted || reply.Content != "reply still visible" || reply.ParentID == nil || *reply.ParentID != bannedCommentID {
+		t.Fatalf("reply must stay visible and attached: %+v", reply)
+	}
+}
+
 func TestListComments_LastPageNullCursor(t *testing.T) {
 	store := &stubSocialStore{
 		getVideoByID: func(ctx context.Context, id uuid.UUID) (db.Video, error) { return readyVideo(), nil },

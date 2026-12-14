@@ -355,6 +355,11 @@ type CommentObject struct {
 	Content   string       `json:"content"`
 	CreatedAt string       `json:"created_at"`
 	User      *UserSummary `json:"user"`
+	// Deleted marks a tombstone: the original author is banned, so
+	// content and author are withheld but the row keeps its identity
+	// and parent_id so replies remain attached and pagination counts
+	// do not change.
+	Deleted bool `json:"deleted,omitempty"`
 }
 
 // commentRequestBody is the JSON body accepted by
@@ -418,6 +423,24 @@ func commentObjectFromRow(ctx context.Context, r2 r2ObjectStore, cfg *shared.API
 	}
 	out.User = userSummaryPtr(user)
 	return out, nil
+}
+
+// commentTombstone builds the wire row for a comment whose author is
+// currently banned. Content and author are withheld, but id,
+// video_id, parent_id and created_at stay intact so replies keep
+// their parent reference and cursor pagination is unchanged.
+func commentTombstone(id, videoID uuid.UUID, parentID uuid.NullUUID, createdAt time.Time) CommentObject {
+	out := CommentObject{
+		ID:        id,
+		VideoID:   videoID,
+		CreatedAt: formatVideoTime(createdAt),
+		Deleted:   true,
+	}
+	if parentID.Valid {
+		v := parentID.UUID
+		out.ParentID = &v
+	}
+	return out
 }
 
 // CreateComment handles POST /api/videos/:id/comments.
@@ -538,6 +561,10 @@ func (h *SocialHandler) ListComments(c echo.Context) error {
 
 	items := make([]CommentObject, 0, len(rows))
 	for _, r := range rows {
+		if r.AuthorBanned {
+			items = append(items, commentTombstone(r.ID, r.VideoID, r.ParentID, r.CreatedAt))
+			continue
+		}
 		item, err := commentObjectFromRow(ctx, h.R2, h.Cfg,
 			r.ID, r.VideoID, r.UserID, r.ParentID,
 			r.Content, r.CreatedAt, r.Username,

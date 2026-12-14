@@ -98,6 +98,7 @@ var allErrorCodes = map[ErrorCode]int{
 	CodeLiveChatConflict:        http.StatusConflict,
 	CodeLiveChatPublishFailed:   http.StatusServiceUnavailable,
 	CodeLiveChatUnavailable:     http.StatusServiceUnavailable,
+	CodeAccountBanned:           http.StatusForbidden,
 	CodeInternalError:           http.StatusInternalServerError,
 }
 

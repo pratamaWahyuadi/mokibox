@@ -112,6 +112,18 @@ func (c *CentrifugoClient) PresenceStats(ctx context.Context, channel string) (c
 	return result.NumClients, result.NumUsers, nil
 }
 
+// Disconnect closes every live Centrifugo connection for one user
+// subject. The gateway uses the local user UUID as the token subject,
+// so a banned account loses all open chat sockets immediately instead
+// of keeping a read/write stream until the token expires. It is safe
+// when the user has no connections: Centrifugo returns closed=false.
+func (c *CentrifugoClient) Disconnect(ctx context.Context, userID string) error {
+	if strings.TrimSpace(userID) == "" {
+		return errors.New("centrifugo: empty user")
+	}
+	return c.do(ctx, "/api/disconnect", map[string]any{"user": userID}, nil)
+}
+
 // CentrifugoTokenClaims is the subset of the JWT used by both the gateway
 // and the smoke tools. Channels is a server-side subscription list: the
 // browser never calls subscribe() for a channel it was not issued.
