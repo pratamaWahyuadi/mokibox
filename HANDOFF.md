@@ -1101,3 +1101,6 @@ Pengirimannya jalan di api-gateway walau `MARKETPLACE_ENABLED=false`.
 - Namespace appservice harus non-exclusive dan regex ditulis dengan SATU backslash; salah escape = `M_EXCLUSIVE`/503.
 - Aturan akses (semua 404): user tidak ada/tidak aktif, blokir di salah satu arah (`dm_blocks`), `listing_id` tanpa grant kontak aktif (`marketplace_contacts`). Akun privat tetap bisa di-chat.
 - Rate limit 20/menit per user untuk kedua endpoint.
+- Staging (2026-12-15, main a4b74e3): akun admin Tuwunel tidak diketahui, jadi appservice didaftarkan dengan meng-recreate container `mokibox-tuwunel` SEKALI memakai `--execute "appservices register ..."` (override compose sementara), lalu di-recreate lagi tanpa flag. Chat putus beberapa detik. Appservice id `mokibox-gateway`, tetap ada setelah restart. Hapus file override setelah dipakai (berisi as_token/hs_token).
+- Belum diuji di staging: arah sebaliknya (peer -> pemanggil memakai room yang sama), rate limit, `dm_blocks`, `listing_id`. Semuanya sudah lolos tes lokal dengan Postgres + Tuwunel sungguhan.
+- Drift ditemukan: `ZITADEL_CLIENT_ID`/`ZITADEL_CLIENT_SECRET` di `.env` VPS usang (`invalid_client`); nilai benar di `/root/mokibox-secrets` (`WEB_CLIENT_ID`, `zitadel-web-client-secret`). Redirect URI yang berjalan masih `https://mokiboxapi.binery.my.id/callback`.
