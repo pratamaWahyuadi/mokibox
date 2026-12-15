@@ -779,6 +779,10 @@ func (s *stubAccountTx) TombstoneUser(ctx context.Context, id uuid.UUID) (db.Use
 	}
 	return db.User{ID: id, IsActive: false}, nil
 }
+func (s *stubAccountTx) DeleteBanAppealsByUser(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteBanAppealsByUser")
+	return nil
+}
 
 // stubAccountRunner mirrors sqlTxRunner for accountTxStore.
 type stubAccountRunner struct {
@@ -840,7 +844,7 @@ func TestDeleteMe_HappyPathCascadeAndEnqueue(t *testing.T) {
 		"InsertMarketplaceCleanupOutbox",
 		"DeleteLiveChatMessagesByHost", "DeleteLiveChatBansByHost",
 		"DeleteLiveChatMessagesByUser", "DeleteLiveChatBansByUser",
-		"ClearLiveChatMessageDeletedBy", "ClearLiveChatBanCreatedBy",
+		"ClearLiveChatMessageDeletedBy", "ClearLiveChatBanCreatedBy", "DeleteBanAppealsByUser",
 		"TombstoneUser",
 	}
 

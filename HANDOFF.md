@@ -1364,3 +1364,59 @@ reason, `banned_until`, durasi, serta data periode lama saat unban.
 1. Terapkan `migrations/024_account_bans.sql` sebelum roll gateway.
 2. Roll `api-gateway`; tidak ada env baru.
 3. Uji ban/unban dengan akun non-admin seperti pada `VPS-CHECKLIST.md` §10.
+
+## Ban appeals (`feat/ban-appeals`)
+
+Pengguna yang dibanned bisa mengajukan satu appeal per periode ban.
+Sumber kebenaran ada di tabel `ban_appeals` (migration
+`025_ban_appeals.sql`), dengan `ban_id` dari periode ban sebagai kunci
+unik: setiap ban baru selalu membuat `ban_id` baru, sehingga tiap periode
+punya satu kesempatan appeal.
+
+### Status dan siklus hidup
+
+- `open` — appeal baru dikirim, menunggu review admin.
+- `accepted` — admin menerima; ban dicabut dalam transaksi yang sama.
+- `rejected` — admin menolak; ban tetap berlaku.
+- `closed` — ban berakhir tanpa keputusan appeal (ban sementara
+  kedaluwarsa, admin unban manual, atau akun dihapus).
+- `superseded` — admin membanned ulang saat appeal periode lama masih
+  `open`; appeal lama digantikan periode ban baru.
+
+Janitor `runBanAppealJanitor` berjalan di api-gateway tiap menit (worker
+DB role tidak punya akses ke `users`) dan menutup appeal `open` yang
+ban-nya sudah tidak aktif. Unban manual menutup appeal `open` untuk
+`ban_id` lama di transaksi yang sama. Account deletion menghapus semua
+appeal milik user di transaksi cascade-nya.
+
+### Endpoint pengguna (ban-exempt)
+
+- `POST /api/users/me/ban-appeal` — body `{"message":"..."}` (wajib,
+  maksimal 2000 karakter). `201` berisi `id`, `ban_id`, `status`,
+  `message`, `created_at`.
+  - Akun tidak sedang dibanned / pesan kosong → `400 VALIDATION_ERROR`.
+  - Sudah pernah appeal untuk periode ban ini → `409 APPEAL_CONFLICT`
+    (unique index `idx_ban_appeals_ban`).
+- `GET /api/users/me/ban` menyertakan field `appeal` (appeal terbaru
+  untuk periode ban aktif) atau `null` bila belum ada.
+
+### Endpoint admin
+
+| Method | Path | Deskripsi |
+|--------|------|-----------|
+| GET | `/api/admin/ban-appeals` | Daftar appeal unfiltered; filter `?status=`, paginasi `limit`/`cursor` |
+| GET | `/api/admin/ban-appeals/:id` | Detail appeal + username/display_name |
+| POST | `/api/admin/ban-appeals/:id/review` | Body `{"action":"accept"\|"reject","reason":"..."}` |
+
+Review hanya bisa untuk appeal berstatus `open`; status lain mendapat
+`409 APPEAL_CONFLICT`. `accept` mengubah status menjadi `accepted` dan
+memanggil `UnbanUser` dalam transaksi yang sama; `reject` menyimpan alasan
+dan membiarkan ban aktif. Keduanya menulis audit `appeal.accept` /
+`appeal.reject` dengan `target_type='ban_appeal'` dan metadata `user_id`,
+`ban_id`, `review_reason`, `unbanned`.
+
+### Deploy
+
+1. Terapkan `migrations/025_ban_appeals.sql` sebelum roll gateway.
+2. Roll `api-gateway`; tidak ada env baru dan janitor langsung aktif.
+3. Verifikasi alur appeal seperti pada `VPS-CHECKLIST.md` §11.

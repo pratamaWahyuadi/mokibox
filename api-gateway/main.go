@@ -258,6 +258,7 @@ func main() {
 	if cfg.DME2EEEnabled {
 		go runDMJanitor(ctx, queries, time.Hour)
 	}
+	go runBanAppealJanitor(ctx, queries, time.Minute)
 	if cfg.LiveEnabled {
 		lh, err := handlers.NewLiveHandler(queries, cfg)
 		if err != nil {

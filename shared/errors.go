@@ -158,6 +158,11 @@ const (
 	// other than GET/DELETE /users/me or GET /users/me/ban.
 	// 403.
 	CodeAccountBanned ErrorCode = "ACCOUNT_BANNED"
+
+	// CodeAppealConflict is returned when a ban appeal cannot
+	// be created or reviewed because one already exists for
+	// the ban period or the appeal is no longer open. 409.
+	CodeAppealConflict ErrorCode = "APPEAL_CONFLICT"
 )
 
 // knownErrorCodes lists every ErrorCode constant declared
@@ -203,6 +208,7 @@ var knownErrorCodes = []ErrorCode{
 	CodeLiveChatPublishFailed,
 	CodeLiveChatUnavailable,
 	CodeAccountBanned,
+	CodeAppealConflict,
 	CodeInternalError,
 }
 
@@ -239,6 +245,7 @@ var (
 	ErrLiveChatPublishFailed  = errors.New("live chat publish failed")
 	ErrLiveChatUnavailable    = errors.New("live chat unavailable")
 	ErrAccountBanned          = errors.New("account banned")
+	ErrAppealConflict         = errors.New("appeal conflict")
 )
 
 // httpStatusFor maps a sentinel error to the HTTP status
@@ -289,6 +296,8 @@ func httpStatusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, ErrUsernameTaken):
 		return http.StatusConflict
+	case errors.Is(err, ErrAppealConflict):
+		return http.StatusConflict
 	case errors.Is(err, ErrLiveChatStreamEnded), errors.Is(err, ErrLiveChatConflict):
 		return http.StatusConflict
 	case errors.Is(err, ErrLiveChatPublishFailed), errors.Is(err, ErrLiveChatUnavailable):
@@ -330,6 +339,8 @@ func httpStatusForCode(code ErrorCode) int {
 	case CodeLiveStopIncomplete:
 		return http.StatusServiceUnavailable
 	case CodeUsernameTaken:
+		return http.StatusConflict
+	case CodeAppealConflict:
 		return http.StatusConflict
 	case CodeLiveChatStreamEnded, CodeLiveChatConflict:
 		return http.StatusConflict
@@ -403,6 +414,8 @@ func codeFor(err error) ErrorCode {
 		return CodeLiveChatUnavailable
 	case errors.Is(err, ErrAccountBanned):
 		return CodeAccountBanned
+	case errors.Is(err, ErrAppealConflict):
+		return CodeAppealConflict
 	default:
 		return CodeInternalError
 	}

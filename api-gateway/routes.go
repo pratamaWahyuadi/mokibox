@@ -361,6 +361,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	}
 	api.GET("/users/me", uh.GetMe)
 	api.GET("/users/me/ban", uh.GetBanStatus)
+	api.POST("/users/me/ban-appeal", uh.SubmitBanAppeal)
 	api.PUT("/users/me", uh.UpdateMe)
 	api.PUT("/users/me/username", uh.UpdateUsername)
 	api.GET("/users/:id", uh.GetUserProfile)
@@ -566,6 +567,9 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	adminAPI.GET("/comments/:id", adminH.GetComment)
 	adminAPI.POST("/users/:id/ban", adminH.BanUser)
 	adminAPI.DELETE("/users/:id/ban", adminH.UnbanUser)
+	adminAPI.GET("/ban-appeals", adminH.ListBanAppeals)
+	adminAPI.GET("/ban-appeals/:id", adminH.GetBanAppeal)
+	adminAPI.POST("/ban-appeals/:id/review", adminH.ReviewBanAppeal)
 
 	marketplaceEnabled := d.Cfg != nil && d.Cfg.MarketplaceEnabled
 	if marketplaceEnabled {

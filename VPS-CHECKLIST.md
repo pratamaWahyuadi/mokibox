@@ -331,3 +331,93 @@ Tidak ada perubahan GitHub/VPS yang dilakukan dari sesi perbaikan lokal ini.
    Keduanya harus `public, max-age=0, must-revalidate` (bukan
    `max-age=60`/`max-age=3600`). Presence `Vary: Authorization` pada detail.
    URL presigned R2/HLS yang sudah diberikan tetap valid sampai expiry.
+
+## 11. Verifikasi ban appeals (`feat/ban-appeals`)
+
+1. Terapkan migrasi sebelum roll gateway:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox \
+     -v ON_ERROR_STOP=1 < migrations/025_ban_appeals.sql
+   ```
+
+2. Sebagai user yang sedang dibanned (punya `ban_id` aktif):
+
+   ```bash
+   curl -sS -X POST "$API/api/users/me/ban-appeal" \
+     -H "Authorization: Bearer <banned_token>" \
+     -H "Content-Type: application/json" \
+     -d '{"message":"Mohon tinjau ulang, konten saya tidak melanggar."}'
+   ```
+
+   Respons harus `201` dengan `status:"open"` dan `ban_id` yang sama
+   dengan ban aktif. Kirim lagi dengan body sama harus `409`
+   `APPEAL_CONFLICT` (satu appeal per periode ban). `GET
+   /api/users/me/ban` harus menyertakan objek `appeal`.
+
+3. Sebagai user yang tidak dibanned, `POST /api/users/me/ban-appeal`
+   harus `400 VALIDATION_ERROR`.
+
+4. Login sebagai admin, lalu list dan detail appeal:
+
+   ```bash
+   curl -sS "$API/api/admin/ban-appeals?status=open" \
+     -H "Authorization: Bearer <admin_token>"
+   curl -sS "$API/api/admin/ban-appeals/<appeal_id>" \
+     -H "Authorization: Bearer <admin_token>"
+   ```
+
+   Non-admin harus `403 FORBIDDEN`. Appeal yang sudah direview tidak boleh
+   direview lagi (`409 APPEAL_CONFLICT`).
+
+5. Review reject (ban tetap aktif):
+
+   ```bash
+   curl -sS -X POST "$API/api/admin/ban-appeals/<appeal_id>/review" \
+     -H "Authorization: Bearer <admin_token>" \
+     -H "Content-Type: application/json" \
+     -d '{"action":"reject","reason":"pelanggaran terbukti"}'
+   ```
+
+   Status menjadi `rejected`; user masih dibanned (API terautentikasi
+   selain exempt tetap `403 ACCOUNT_BANNED`).
+
+6. Review accept pada appeal baru (ban dicabut):
+
+   ```bash
+   curl -sS -X POST "$API/api/admin/ban-appeals/<appeal_id>/review" \
+     -H "Authorization: Bearer <admin_token>" \
+     -H "Content-Type: application/json" \
+     -d '{"action":"accept","reason":"banding diterima"}'
+   ```
+
+   Status menjadi `accepted`; `users.banned_at`/`banned_until`/`ban_id`
+   kosong dan user bisa memanggil API lagi.
+
+7. Verifikasi supersede: saat appeal masih `open`, admin ban ulang user
+   (`POST /api/admin/users/<id>/ban` dengan `ban_id` baru). Appeal lama
+   harus berstatus `superseded`, dan user bisa mengirim satu appeal baru
+   untuk `ban_id` baru.
+
+8. Verifikasi janitor: buat ban sementara, ajukan appeal, lalu set
+   `banned_until` ke masa lalu lewat SQL dan tunggu ±1 menit. Appeal
+   `open` harus berubah menjadi `closed`.
+
+9. Cek audit:
+
+   ```bash
+   docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+     "SELECT action, target_type, target_id, metadata, created_at
+        FROM admin_audit_log
+       WHERE action IN ('appeal.accept','appeal.reject')
+       ORDER BY created_at DESC LIMIT 10;"
+   ```
+
+10. Hapus akun yang punya appeal (sebagai pemilik atau via webhook) lalu
+    pastikan baris `ban_appeals` user itu ikut terhapus dalam transaksi
+    yang sama:
+
+    ```bash
+    docker exec -i mokibox-postgres psql -U postgres -d mokibox -c \
+      "SELECT COUNT(*) FROM ban_appeals WHERE user_id = '<user_id>';"
+    ```
