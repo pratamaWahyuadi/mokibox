@@ -1,0 +1,28 @@
+# Registrasi application service MokiBox (api-gateway) di Tuwunel.
+# Dipakai oleh POST /api/chat/dm dan /api/chat/resolve.
+#
+# 1. Buat token:   openssl rand -hex 32   (satu untuk as_token, satu untuk hs_token)
+# 2. Isi CHAT_AS_TOKEN=<as_token> di .env, lalu recreate api-gateway.
+# 3. Daftarkan di Tuwunel: kirim pesan berikut ke Admin Room dari akun admin:
+#
+#      !admin appservices register
+#      ```yaml
+#      <isi file ini, token sudah diganti>
+#      ```
+#
+#    Balasan yang benar: "Appservice registered with ID: mokibox-gateway".
+#
+# Jangan commit file hasil isian. Namespace HARUS non-exclusive supaya login
+# JWT/SSO user yang sudah ada tetap jalan. Regex di bawah memakai SATU backslash
+# di dalam tanda kutip tunggal YAML; dua backslash membuat Tuwunel menjawab
+# M_EXCLUSIVE "User is not in namespace" dan endpoint mengembalikan 503.
+id: mokibox-gateway
+url: null
+as_token: GANTI_DENGAN_AS_TOKEN
+hs_token: GANTI_DENGAN_HS_TOKEN
+sender_localpart: mokibox-gateway
+rate_limited: false
+namespaces:
+  users:
+    - exclusive: false
+      regex: '@.*:chat\.mokibox\.my\.id'

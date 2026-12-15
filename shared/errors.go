@@ -119,6 +119,14 @@ const (
 	// publisher. The owner may retry the idempotent stop call.
 	CodeLiveStopIncomplete ErrorCode = "LIVE_STOP_INCOMPLETE"
 
+	// CodeChatSelf is returned when a user asks to start a chat
+	// with themselves. 400.
+	CodeChatSelf ErrorCode = "CHAT_SELF"
+
+	// CodeChatUnavailable means the Matrix homeserver could not be
+	// reached or refused to create the room. 503, safe to retry.
+	CodeChatUnavailable ErrorCode = "CHAT_UNAVAILABLE"
+
 	CodeDMDeviceStale         ErrorCode = "DM_DEVICE_STALE"
 	CodeDMKeyUnavailable      ErrorCode = "DM_KEY_UNAVAILABLE"
 	CodeDMIdempotencyConflict ErrorCode = "DM_IDEMPOTENCY_CONFLICT"
@@ -168,6 +176,8 @@ var knownErrorCodes = []ErrorCode{
 	CodeWebhookEventUnsupported,
 	CodeRateLimited,
 	CodeLiveStopIncomplete,
+	CodeChatSelf,
+	CodeChatUnavailable,
 	CodeDMDeviceStale,
 	CodeDMKeyUnavailable,
 	CodeDMIdempotencyConflict,
@@ -199,6 +209,8 @@ var (
 	ErrInternal               = errors.New("internal error")
 	ErrRateLimited            = errors.New("rate limited")
 	ErrLiveStopIncomplete     = errors.New("live stop incomplete")
+	ErrChatSelf               = errors.New("chat with self not allowed")
+	ErrChatUnavailable        = errors.New("chat unavailable")
 	ErrDMDeviceStale          = errors.New("dm device stale")
 	ErrDMKeyUnavailable       = errors.New("dm key unavailable")
 	ErrDMIdempotencyConflict  = errors.New("dm idempotency conflict")
@@ -237,7 +249,7 @@ func httpStatusFor(err error) int {
 		return http.StatusForbidden
 	case errors.Is(err, ErrDownloadNotReady):
 		return http.StatusConflict
-	case errors.Is(err, ErrSelfFollow):
+	case errors.Is(err, ErrSelfFollow), errors.Is(err, ErrChatSelf):
 		return http.StatusBadRequest
 	case errors.Is(err, ErrWebhookSignature):
 		return http.StatusUnauthorized
@@ -246,7 +258,7 @@ func httpStatusFor(err error) int {
 	case errors.Is(err, ErrRateLimited),
 		errors.Is(err, ErrUsernameChangeCooldown):
 		return http.StatusTooManyRequests
-	case errors.Is(err, ErrLiveStopIncomplete):
+	case errors.Is(err, ErrLiveStopIncomplete), errors.Is(err, ErrChatUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, ErrDMDeviceStale),
 		errors.Is(err, ErrDMKeyUnavailable),
@@ -274,7 +286,7 @@ func httpStatusFor(err error) int {
 // ErrorCode doc comments (planning/04_api_contracts.md).
 func httpStatusForCode(code ErrorCode) int {
 	switch code {
-	case CodeValidationError, CodeUploadSizeInvalid, CodeSelfFollowNotAllowed, CodeWebhookEventUnsupported:
+	case CodeValidationError, CodeUploadSizeInvalid, CodeSelfFollowNotAllowed, CodeWebhookEventUnsupported, CodeChatSelf:
 		return http.StatusBadRequest
 	case CodeUnauthorized, CodeWebhookInvalidSignature:
 		return http.StatusUnauthorized
@@ -287,7 +299,7 @@ func httpStatusForCode(code ErrorCode) int {
 		return http.StatusConflict
 	case CodeRateLimited, CodeUsernameChangeCooldown:
 		return http.StatusTooManyRequests
-	case CodeLiveStopIncomplete:
+	case CodeLiveStopIncomplete, CodeChatUnavailable:
 		return http.StatusServiceUnavailable
 	case CodeUsernameTaken:
 		return http.StatusConflict
@@ -335,6 +347,10 @@ func codeFor(err error) ErrorCode {
 		return CodeRateLimited
 	case errors.Is(err, ErrLiveStopIncomplete):
 		return CodeLiveStopIncomplete
+	case errors.Is(err, ErrChatSelf):
+		return CodeChatSelf
+	case errors.Is(err, ErrChatUnavailable):
+		return CodeChatUnavailable
 	case errors.Is(err, ErrDMDeviceStale):
 		return CodeDMDeviceStale
 	case errors.Is(err, ErrDMKeyUnavailable):

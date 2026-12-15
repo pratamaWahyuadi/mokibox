@@ -12,6 +12,13 @@ import (
 	"github.com/google/uuid"
 )
 
+type ChatDmRoom struct {
+	UserLow   uuid.UUID `json:"user_low"`
+	UserHigh  uuid.UUID `json:"user_high"`
+	RoomID    string    `json:"room_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Comment struct {
 	ID        uuid.UUID     `json:"id"`
 	VideoID   uuid.UUID     `json:"video_id"`

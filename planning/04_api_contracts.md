@@ -1642,3 +1642,11 @@ Error: `400 VALIDATION_ERROR`, `401`, `429 RATE_LIMITED`, `500`.
 Swagger UI + spec + OAuth2 redirect helper. Tanpa auth (di-root Echo, luar grup `/api`), di-serve gateway via `go:embed` — perubahan docs butuh rebuild image.
 
 Response `200 OK`: HTML / JSON / JS statis.
+
+## Chat DM berbasis user_id
+
+Tidak terdaftar bila `CHAT_AS_TOKEN` kosong. Auth Bearer, envelope `{"data": ...}`, rate limit 20/menit per user.
+
+- `POST /api/chat/dm` `{user_id, listing_id?}` (tanpa field lain): `201` room baru, `200` room sudah ada (`created=false`). Respons `{room_id, created, peer{user_id, matrix_user_id, username, display_name, avatar_url}}`. Idempoten per pasangan; tanpa E2EE. Error: `400 VALIDATION_ERROR`, `400 CHAT_SELF`, `401`, `404` (user tidak ada/tidak aktif, blokir dua arah, `listing_id` tanpa grant kontak aktif, tidak dibedakan), `429`, `503 CHAT_UNAVAILABLE` (boleh di-retry).
+- `POST /api/chat/resolve` `{matrix_user_ids[1..50]}`: `{users[{user_id, matrix_user_id, username, display_name, avatar_url}]}`. ID asing/tidak dikenal/tidak aktif dilewati tanpa error.
+- `matrix_user_id` = `@<sub Zitadel huruf kecil>:chat.mokibox.my.id`; hanya muncul di dua endpoint ini (butuh login), tidak di profil publik.

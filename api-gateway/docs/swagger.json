@@ -3956,6 +3956,128 @@
           }
         }
       }
+    },
+    "/api/chat/dm": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "operationId": "chatStartDM",
+        "summary": "Start or reopen a direct chat with a MokiBox user.",
+        "description": "Requires a valid Zitadel access token. The server creates the Matrix direct room on the caller's behalf (application service), provisions the peer's Matrix account if needed, and marks the room in both users' m.direct. Idempotent: an existing room is returned with created=false and never duplicated. The room is not end-to-end encrypted. Unknown or inactive users, a block in either direction, and a listing_id without a live contact grant all return the same 404. Rate limited to 20/min per user. Not registered (404) when CHAT_AS_TOKEN is unset.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatDMRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Room already existed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Room created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDMResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR (bad body or UUID) or CHAT_SELF (user_id is the caller).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "CHAT_UNAVAILABLE: the Matrix homeserver is unreachable or refused to create the room. Safe to retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/chat/resolve": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "operationId": "chatResolve",
+        "summary": "Resolve Matrix user ids to MokiBox users.",
+        "description": "Requires a valid Zitadel access token. Maximum 50 ids; ids outside this homeserver, unknown ids and inactive users are silently left out (no error). Rate limited to 20/min per user. Not registered (404) when CHAT_AS_TOKEN is unset.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Matching users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResolveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6519,6 +6641,121 @@
           "video_id",
           "allow_download"
         ]
+      },
+      "ChatUser": {
+        "type": "object",
+        "required": [
+          "user_id",
+          "matrix_user_id",
+          "username",
+          "display_name",
+          "avatar_url"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "matrix_user_id": {
+            "type": "string",
+            "example": "@123456789012345678:chat.mokibox.my.id",
+            "description": "@<lower-cased Zitadel sub>:<server>."
+          },
+          "username": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "avatar_url": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ChatDMRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "MokiBox user id of the person to chat with."
+          },
+          "listing_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional Marketplace listing. When set, a live contact grant between the two users for this listing is required."
+          }
+        }
+      },
+      "ChatDMResponse": {
+        "type": "object",
+        "description": "Envelope {\"data\": ...}.",
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "room_id",
+              "created",
+              "peer"
+            ],
+            "properties": {
+              "room_id": {
+                "type": "string",
+                "example": "!abc123:chat.mokibox.my.id"
+              },
+              "created": {
+                "type": "boolean",
+                "description": "false when the direct room already existed."
+              },
+              "peer": {
+                "$ref": "#/components/schemas/ChatUser"
+              }
+            }
+          }
+        }
+      },
+      "ChatResolveRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "matrix_user_ids"
+        ],
+        "properties": {
+          "matrix_user_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ChatResolveResponse": {
+        "type": "object",
+        "description": "Envelope {\"data\": ...}.",
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "users"
+            ],
+            "properties": {
+              "users": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatUser"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "responses": {
