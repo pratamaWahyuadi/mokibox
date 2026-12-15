@@ -266,3 +266,12 @@ var (
 	_ r2ObjectStore = (*stubR2)(nil)
 	_ videoStore    = (*stubVideoStore)(nil)
 )
+
+func TestDownloadVideo_DeletedIs404ForOwner(t *testing.T) {
+	video := downloadableVideo(testViewerID, true, testDownloadKey)
+	video.Status = "DELETED"
+	vh := newDownloadTestHandler(video, true, nil)
+	e := newVideoEcho(vh, http.MethodGet, "/api/videos/:id/download", vh.DownloadVideo)
+	rec := doJSON(e, http.MethodGet, "/api/videos/"+testVideoID.String()+"/download", "")
+	assertErrCode(t, rec, http.StatusNotFound, shared.CodeNotFound)
+}

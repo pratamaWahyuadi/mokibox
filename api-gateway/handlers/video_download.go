@@ -13,8 +13,8 @@
 //
 // Status mapping (issue #121):
 //   - 401: route-level auth (no token).
-//   - 404: video missing, or not visible to the caller
-//     (anti-enumeration).
+//   - 404: video missing, DELETED (also for its owner), or
+//     not visible to the caller (anti-enumeration).
 //   - 403 DOWNLOAD_DISABLED: visible video but the owner
 //     switched downloads off.
 //   - 409 DOWNLOAD_NOT_READY: visible video without a
@@ -94,6 +94,12 @@ func (h *VideoHandler) DownloadVideo(c echo.Context) error {
 	video, err := assertVideoOwnerOrVisible(ctx, h.Queries, viewer.ID, videoID)
 	if err != nil {
 		return shared.RespondError(c, err)
+	}
+
+	// The owner still sees the row during the 24h cleanup grace
+	// period; to every client a deleted video is simply gone (#150).
+	if video.Status == "DELETED" {
+		return shared.RespondError(c, shared.Wrap(shared.ErrNotFound, "video not found"))
 	}
 
 	isOwner := video.UserID == viewer.ID

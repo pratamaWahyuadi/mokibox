@@ -87,7 +87,7 @@ def main() -> None:
             ("description",
              "Anonymous. Streams the JPEG thumbnail through the gateway so crawler caches never "
              "see an expiring R2 signature. Same visibility rule as /v/:id. "
-             "Cache-Control: public, max-age=3600 (not immutable) with a strong ETag."),
+             "Cache-Control: public, max-age=60 (not immutable) with a strong ETag."),
             ("parameters", [{"$ref": "#/components/parameters/VideoId"}]),
             ("security", [{}]),
             ("responses", collections.OrderedDict([
