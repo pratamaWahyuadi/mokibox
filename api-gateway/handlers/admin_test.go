@@ -25,17 +25,24 @@ import (
 // ---------------------------------------------------------------------------
 
 type adminReadFake struct {
-	video       db.Video
-	videoErr    error
-	comment     db.GetCommentByIDRow
-	commentErr  error
-	user        db.GetUserProfileWithStatsRow
-	userErr     error
-	target      db.User
-	targetErr   error
-	videos      []db.ListVideosByUserForAdminRow
-	videosErr   error
-	lastListArg db.ListVideosByUserForAdminParams
+	video           db.Video
+	videoErr        error
+	comment         db.GetCommentByIDRow
+	commentErr      error
+	user            db.GetUserProfileWithStatsRow
+	userErr         error
+	target          db.User
+	targetErr       error
+	videos          []db.ListVideosByUserForAdminRow
+	videosErr       error
+	lastListArg     db.ListVideosByUserForAdminParams
+	appeal          db.BanAppeal
+	appealErr       error
+	appealDetail    db.GetBanAppealByIDWithUserRow
+	appealDetailErr error
+	appeals         []db.ListBanAppealsRow
+	appealsErr      error
+	lastAppealsArg  *db.ListBanAppealsParams
 }
 
 func (f *adminReadFake) GetVideoByID(context.Context, uuid.UUID) (db.Video, error) {
@@ -50,6 +57,28 @@ func (f *adminReadFake) GetUserByID(context.Context, uuid.UUID) (db.User, error)
 		return db.User{}, f.targetErr
 	}
 	return f.target, nil
+}
+
+func (f *adminReadFake) GetBanAppealByID(context.Context, uuid.UUID) (db.BanAppeal, error) {
+	if f.appealErr != nil {
+		return db.BanAppeal{}, f.appealErr
+	}
+	return f.appeal, nil
+}
+
+func (f *adminReadFake) GetBanAppealByIDWithUser(context.Context, uuid.UUID) (db.GetBanAppealByIDWithUserRow, error) {
+	if f.appealDetailErr != nil {
+		return db.GetBanAppealByIDWithUserRow{}, f.appealDetailErr
+	}
+	return f.appealDetail, nil
+}
+
+func (f *adminReadFake) ListBanAppeals(_ context.Context, arg db.ListBanAppealsParams) ([]db.ListBanAppealsRow, error) {
+	f.lastAppealsArg = &arg
+	if f.appealsErr != nil {
+		return nil, f.appealsErr
+	}
+	return f.appeals, nil
 }
 
 func (f *adminReadFake) GetCommentByID(context.Context, uuid.UUID) (db.GetCommentByIDRow, error) {
@@ -75,20 +104,26 @@ func (f *adminReadFake) ListVideosByUserForAdmin(_ context.Context, arg db.ListV
 }
 
 type adminTxFake struct {
-	markDeletedFn func(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
-	countFn       func(ctx context.Context, id uuid.UUID) (int32, error)
-	deleteFn      func(ctx context.Context, id uuid.UUID) error
-	decrementFn   func(ctx context.Context, arg db.DecrementCommentsCountByParams) error
-	banFn         func(ctx context.Context, arg db.BanUserParams) (db.User, error)
-	unbanFn       func(ctx context.Context, id uuid.UUID) (db.User, error)
-	auditFn       func(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
+	markDeletedFn  func(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error)
+	countFn        func(ctx context.Context, id uuid.UUID) (int32, error)
+	deleteFn       func(ctx context.Context, id uuid.UUID) error
+	decrementFn    func(ctx context.Context, arg db.DecrementCommentsCountByParams) error
+	banFn          func(ctx context.Context, arg db.BanUserParams) (db.User, error)
+	unbanFn        func(ctx context.Context, id uuid.UUID) (db.User, error)
+	supersedeFn    func(ctx context.Context, userID uuid.UUID) error
+	closeAppealsFn func(ctx context.Context, banID uuid.UUID) error
+	reviewAppealFn func(ctx context.Context, arg db.ReviewBanAppealParams) (db.BanAppeal, error)
+	auditFn        func(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
 
-	markDeletedArgs *db.MarkVideoDeletedParams
-	deletedComment  *uuid.UUID
-	decrementArgs   *db.DecrementCommentsCountByParams
-	banArgs         *db.BanUserParams
-	unbanArgs       *uuid.UUID
-	audits          []db.InsertAdminAuditParams
+	markDeletedArgs  *db.MarkVideoDeletedParams
+	deletedComment   *uuid.UUID
+	decrementArgs    *db.DecrementCommentsCountByParams
+	banArgs          *db.BanUserParams
+	unbanArgs        *uuid.UUID
+	supersededFor    []uuid.UUID
+	closedBans       []uuid.UUID
+	reviewAppealArgs *db.ReviewBanAppealParams
+	audits           []db.InsertAdminAuditParams
 }
 
 func (f *adminTxFake) MarkVideoDeleted(ctx context.Context, arg db.MarkVideoDeletedParams) (db.Video, error) {
@@ -161,6 +196,38 @@ func (f *adminTxFake) UnbanUser(ctx context.Context, id uuid.UUID) (db.User, err
 		return f.unbanFn(ctx, id)
 	}
 	return db.User{ID: id, Username: "target", Role: "user", IsActive: true}, nil
+}
+
+func (f *adminTxFake) SupersedeOpenBanAppealsForUser(ctx context.Context, userID uuid.UUID) error {
+	f.supersededFor = append(f.supersededFor, userID)
+	if f.supersedeFn != nil {
+		return f.supersedeFn(ctx, userID)
+	}
+	return nil
+}
+
+func (f *adminTxFake) CloseOpenBanAppealsForBan(ctx context.Context, banID uuid.UUID) error {
+	f.closedBans = append(f.closedBans, banID)
+	if f.closeAppealsFn != nil {
+		return f.closeAppealsFn(ctx, banID)
+	}
+	return nil
+}
+
+func (f *adminTxFake) ReviewBanAppeal(ctx context.Context, arg db.ReviewBanAppealParams) (db.BanAppeal, error) {
+	f.reviewAppealArgs = &arg
+	if f.reviewAppealFn != nil {
+		return f.reviewAppealFn(ctx, arg)
+	}
+	now := time.Now().UTC()
+	return db.BanAppeal{
+		ID:           arg.ID,
+		Status:       arg.Status,
+		ReviewReason: arg.ReviewReason,
+		ReviewedBy:   uuid.NullUUID{UUID: arg.ReviewedBy, Valid: true},
+		ReviewedAt:   sql.NullTime{Time: now, Valid: true},
+		CreatedAt:    now,
+	}, nil
 }
 
 type adminRunnerFake struct{ tx *adminTxFake }
@@ -531,6 +598,9 @@ func TestAdminBanUserAppliesPeriodSideEffectsAndAudit(t *testing.T) {
 	if len(chat.calls) != 1 || chat.calls[0] != targetID.String() {
 		t.Fatalf("chat disconnect calls = %v, want %s", chat.calls, targetID)
 	}
+	if len(tx.supersededFor) != 1 || tx.supersededFor[0] != targetID {
+		t.Fatalf("superseded appeals = %v, want %s", tx.supersededFor, targetID)
+	}
 }
 
 func TestAdminBanUserWarningsDoNotUndoCommittedBan(t *testing.T) {
@@ -632,6 +702,9 @@ func TestAdminUnbanClearsPeriodAndAudits(t *testing.T) {
 	if len(tx.audits) != 1 || tx.audits[0].Action != "user.unban" {
 		t.Fatalf("audits = %+v, want one user.unban", tx.audits)
 	}
+	if len(tx.closedBans) != 1 || tx.closedBans[0] != oldBanID {
+		t.Fatalf("closed appeals for ban = %v, want %s", tx.closedBans, oldBanID)
+	}
 	var meta map[string]any
 	if err := json.Unmarshal(tx.audits[0].Metadata, &meta); err != nil {
 		t.Fatalf("audit metadata: %v", err)
@@ -658,5 +731,198 @@ func TestAdminUnbanCleanAccountIsNoop(t *testing.T) {
 	}
 	if tx.unbanArgs != nil || len(tx.audits) != 0 {
 		t.Fatalf("clean account must not write: unban=%v audits=%+v", tx.unbanArgs, tx.audits)
+	}
+}
+
+func TestAdminListBanAppealsFiltersAndPaginates(t *testing.T) {
+	admin := adminUser()
+	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	store := &adminReadFake{appeals: []db.ListBanAppealsRow{
+		{
+			ID: uuid.New(), BanID: uuid.New(), UserID: uuid.New(),
+			Message: "please", Status: "open", CreatedAt: now, Username: "alice",
+		},
+		{
+			ID: uuid.New(), BanID: uuid.New(), UserID: uuid.New(),
+			Message: "second", Status: "open", CreatedAt: now.Add(-time.Minute), Username: "bob",
+		},
+	}}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodGet, "/api/admin/ban-appeals", h.ListBanAppeals, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/ban-appeals?status=open&limit=1", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if store.lastAppealsArg == nil || !store.lastAppealsArg.Status.Valid ||
+		store.lastAppealsArg.Status.String != "open" || store.lastAppealsArg.PageLimit != 2 {
+		t.Fatalf("ListBanAppeals args = %+v", store.lastAppealsArg)
+	}
+	var env struct {
+		Data       []adminBanAppealResponse `json:"data"`
+		Pagination struct {
+			NextCursor *string `json:"next_cursor"`
+		} `json:"pagination"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(env.Data) != 1 || env.Data[0].Username != "alice" {
+		t.Fatalf("items = %+v", env.Data)
+	}
+	if env.Pagination.NextCursor == nil || *env.Pagination.NextCursor == "" {
+		t.Fatal("expected next_cursor when page is full")
+	}
+
+	// An unknown status is rejected before hitting the store.
+	req = httptest.NewRequest(http.MethodGet, "/api/admin/ban-appeals?status=bogus", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminGetBanAppealDetail(t *testing.T) {
+	admin := adminUser()
+	appealID := uuid.New()
+	banID := uuid.New()
+	userID := uuid.New()
+	store := &adminReadFake{appealDetail: db.GetBanAppealByIDWithUserRow{
+		ID: appealID, BanID: banID, UserID: userID, Message: "please",
+		Status: "open", Username: "alice", CreatedAt: time.Now(),
+	}}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: &adminTxFake{}}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodGet, "/api/admin/ban-appeals/:id", h.GetBanAppeal, true)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/ban-appeals/"+appealID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data adminBanAppealResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.ID != appealID || env.Data.Username != "alice" || env.Data.Status != "open" {
+		t.Fatalf("detail = %+v", env.Data)
+	}
+
+	store.appealDetailErr = sql.ErrNoRows
+	req = httptest.NewRequest(http.MethodGet, "/api/admin/ban-appeals/"+appealID.String(), nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	rec = httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing appeal = %d, want 404; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminReviewBanAppealAcceptAndReject(t *testing.T) {
+	admin := adminUser()
+	appealID := uuid.New()
+	banID := uuid.New()
+	userID := uuid.New()
+	now := time.Now().UTC()
+	store := &adminReadFake{appeal: db.BanAppeal{
+		ID: appealID, BanID: banID, UserID: userID, Message: "please",
+		Status: "open", CreatedAt: now,
+	}}
+	tx := &adminTxFake{
+		reviewAppealFn: func(ctx context.Context, arg db.ReviewBanAppealParams) (db.BanAppeal, error) {
+			return db.BanAppeal{
+				ID: appealID, BanID: banID, UserID: userID, Message: "please",
+				Status: arg.Status, ReviewReason: arg.ReviewReason,
+				ReviewedBy: uuid.NullUUID{UUID: arg.ReviewedBy, Valid: true},
+				ReviewedAt: sql.NullTime{Time: now, Valid: true},
+				CreatedAt:  now,
+			}, nil
+		},
+	}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodPost, "/api/admin/ban-appeals/:id/review", h.ReviewBanAppeal, true)
+
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/ban-appeals/"+appealID.String()+"/review", strings.NewReader(body))
+		req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := post(`{"action":"accept","reason":"evidence insufficient"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("accept status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Data banAppealRecordResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.Status != "accepted" || env.Data.ReviewReason != "evidence insufficient" || env.Data.ReviewedAt == nil {
+		t.Fatalf("accept result = %+v", env.Data)
+	}
+	if tx.unbanArgs == nil || *tx.unbanArgs != userID {
+		t.Fatalf("accept must unban user: %v", tx.unbanArgs)
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "appeal.accept" ||
+		tx.audits[0].TargetType.String != "ban_appeal" || tx.audits[0].TargetID.UUID != appealID {
+		t.Fatalf("audits = %+v", tx.audits)
+	}
+
+	tx.unbanArgs = nil
+	tx.audits = nil
+	rec = post(`{"action":"reject","reason":"still spam"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reject status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.unbanArgs != nil {
+		t.Fatal("reject must not unban the user")
+	}
+	if len(tx.audits) != 1 || tx.audits[0].Action != "appeal.reject" {
+		t.Fatalf("reject audits = %+v", tx.audits)
+	}
+
+	// Invalid action never enters the transaction.
+	tx.audits = nil
+	rec = post(`{"action":"maybe","reason":"x"}`)
+	if rec.Code != http.StatusBadRequest || len(tx.audits) != 0 {
+		t.Fatalf("invalid action = %d audits=%+v body=%s", rec.Code, tx.audits, rec.Body.String())
+	}
+}
+
+func TestAdminReviewBanAppealNonOpenIsConflict(t *testing.T) {
+	admin := adminUser()
+	appealID := uuid.New()
+	store := &adminReadFake{appeal: db.BanAppeal{
+		ID: appealID, BanID: uuid.New(), UserID: uuid.New(),
+		Status: "closed", CreatedAt: time.Now(),
+	}}
+	tx := &adminTxFake{}
+	h := newAdminHandlerForTest(store, adminRunnerFake{tx: tx}, &adminQueueFake{})
+	e := newAdminTestEcho(admin, http.MethodPost, "/api/admin/ban-appeals/:id/review", h.ReviewBanAppeal, true)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/ban-appeals/"+appealID.String()+"/review",
+		strings.NewReader(`{"action":"accept","reason":"ok"}`))
+	req.Header.Set(echo.HeaderAuthorization, "Bearer test-token")
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409; body=%s", rec.Code, rec.Body.String())
+	}
+	if tx.reviewAppealArgs != nil {
+		t.Fatal("non-open appeal must not enter the transaction")
 	}
 }

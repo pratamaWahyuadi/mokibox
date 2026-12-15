@@ -56,6 +56,8 @@ type userStore interface {
 	InsertNotification(ctx context.Context, arg db.InsertNotificationParams) (db.Notification, error)
 	UpdateUsername(ctx context.Context, arg db.UpdateUsernameParams) (db.UpdateUsernameRow, error)
 	GetUsernameChangedAt(ctx context.Context, userID uuid.UUID) (db.GetUsernameChangedAtRow, error)
+	CreateBanAppeal(ctx context.Context, arg db.CreateBanAppealParams) (db.BanAppeal, error)
+	GetLatestBanAppealForUser(ctx context.Context, arg db.GetLatestBanAppealForUserParams) (db.BanAppeal, error)
 }
 
 // UserHandler holds the dependencies for the user

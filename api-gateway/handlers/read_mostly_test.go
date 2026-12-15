@@ -19,6 +19,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/labstack/echo/v4"
 	"github.com/zitadel/zitadel-go/v3/pkg/actions"
 
@@ -48,6 +49,9 @@ type stubUserStore struct {
 	updateUsername       func(ctx context.Context, arg db.UpdateUsernameParams) (db.UpdateUsernameRow, error)
 	getUsernameChangedAt func(ctx context.Context, userID uuid.UUID) (db.GetUsernameChangedAtRow, error)
 	updateUsernameCalls  int32 // atomic counter for the race test
+	// ban appeals surface.
+	createBanAppeal    func(ctx context.Context, arg db.CreateBanAppealParams) (db.BanAppeal, error)
+	getLatestBanAppeal func(ctx context.Context, arg db.GetLatestBanAppealForUserParams) (db.BanAppeal, error)
 	// videoStore surface (satisfied alongside userStore so the
 	// video-detail tests can reuse this stub).
 	getVideoDetail func(ctx context.Context, arg db.GetVideoDetailParams) (db.GetVideoDetailRow, error)
@@ -167,6 +171,18 @@ func (s *stubUserStore) GetUsernameChangedAt(ctx context.Context, userID uuid.UU
 		return db.GetUsernameChangedAtRow{}, errors.New("stubUserStore: getUsernameChangedAt not scripted")
 	}
 	return s.getUsernameChangedAt(ctx, userID)
+}
+func (s *stubUserStore) CreateBanAppeal(ctx context.Context, arg db.CreateBanAppealParams) (db.BanAppeal, error) {
+	if s.createBanAppeal == nil {
+		return db.BanAppeal{}, errors.New("stubUserStore: createBanAppeal not scripted")
+	}
+	return s.createBanAppeal(ctx, arg)
+}
+func (s *stubUserStore) GetLatestBanAppealForUser(ctx context.Context, arg db.GetLatestBanAppealForUserParams) (db.BanAppeal, error) {
+	if s.getLatestBanAppeal == nil {
+		return db.BanAppeal{}, sql.ErrNoRows
+	}
+	return s.getLatestBanAppeal(ctx, arg)
 }
 
 // stubNotificationStore scripts the inbox.
@@ -322,7 +338,19 @@ func TestGetBanStatus_ActiveAndClean(t *testing.T) {
 		BanReason:   "spam",
 		BanID:       uuid.NullUUID{UUID: banID, Valid: true},
 	}
-	uh := newUserHandlerForTest(&stubUserStore{})
+	appealID := uuid.New()
+	store := &stubUserStore{
+		getLatestBanAppeal: func(ctx context.Context, arg db.GetLatestBanAppealForUserParams) (db.BanAppeal, error) {
+			if arg.UserID != testViewerID || arg.BanID != banID {
+				t.Errorf("latest appeal args = %+v", arg)
+			}
+			return db.BanAppeal{
+				ID: appealID, BanID: banID, UserID: testViewerID,
+				Message: "please", Status: "open", CreatedAt: bannedAt,
+			}, nil
+		},
+	}
+	uh := newUserHandlerForTest(store)
 
 	e := harnessAuthEcho(banned, http.MethodGet, "/api/users/me/ban", uh.GetBanStatus)
 	rec := doJSON(e, http.MethodGet, "/api/users/me/ban", "")
@@ -339,6 +367,9 @@ func TestGetBanStatus_ActiveAndClean(t *testing.T) {
 		active.Data.Reason != "spam" || active.Data.BannedUntil == nil {
 		t.Fatalf("unexpected ban status: %+v", active.Data)
 	}
+	if active.Data.Appeal == nil || active.Data.Appeal.ID != appealID || active.Data.Appeal.Status != "open" {
+		t.Fatalf("latest appeal not attached: %+v", active.Data.Appeal)
+	}
 
 	e = harnessAuthEcho(viewerUser(), http.MethodGet, "/api/users/me/ban", uh.GetBanStatus)
 	rec = doJSON(e, http.MethodGet, "/api/users/me/ban", "")
@@ -351,9 +382,68 @@ func TestGetBanStatus_ActiveAndClean(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &clean); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if clean.Data.IsBanned || clean.Data.BanID != nil {
+	if clean.Data.IsBanned || clean.Data.BanID != nil || clean.Data.Appeal != nil {
 		t.Fatalf("clean account leaked ban state: %+v", clean.Data)
 	}
+}
+
+func TestSubmitBanAppeal_OnePerBanPeriod(t *testing.T) {
+	banID := uuid.New()
+	now := time.Now()
+	banned := db.User{
+		ID: testViewerID, Username: "viewer", IsActive: true,
+		BannedAt:  sql.NullTime{Time: now.Add(-time.Hour), Valid: true},
+		BanReason: "spam",
+		BanID:     uuid.NullUUID{UUID: banID, Valid: true},
+	}
+	appealID := uuid.New()
+	var gotArg db.CreateBanAppealParams
+	store := &stubUserStore{
+		createBanAppeal: func(ctx context.Context, arg db.CreateBanAppealParams) (db.BanAppeal, error) {
+			gotArg = arg
+			return db.BanAppeal{
+				ID: appealID, BanID: arg.BanID, UserID: arg.UserID,
+				Message: arg.Message, Status: "open", CreatedAt: now,
+			}, nil
+		},
+	}
+	uh := newUserHandlerForTest(store)
+	e := harnessAuthEcho(banned, http.MethodPost, "/api/users/me/ban-appeal", uh.SubmitBanAppeal)
+
+	rec := doJSON(e, http.MethodPost, "/api/users/me/ban-appeal", `{"message":"  please review  "}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if gotArg.BanID != banID || gotArg.UserID != testViewerID || gotArg.Message != "please review" {
+		t.Fatalf("CreateBanAppeal args = %+v", gotArg)
+	}
+	var env struct {
+		Data banAppealResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if env.Data.ID != appealID || env.Data.Status != "open" || env.Data.BanID != banID {
+		t.Fatalf("unexpected appeal response: %+v", env.Data)
+	}
+
+	// A clean account cannot appeal.
+	e = harnessAuthEcho(viewerUser(), http.MethodPost, "/api/users/me/ban-appeal", uh.SubmitBanAppeal)
+	rec = doJSON(e, http.MethodPost, "/api/users/me/ban-appeal", `{"message":"hi"}`)
+	assertErrCode(t, rec, http.StatusBadRequest, shared.CodeValidationError)
+
+	// Empty message is rejected before touching the DB.
+	e = harnessAuthEcho(banned, http.MethodPost, "/api/users/me/ban-appeal", uh.SubmitBanAppeal)
+	rec = doJSON(e, http.MethodPost, "/api/users/me/ban-appeal", `{"message":"   "}`)
+	assertErrCode(t, rec, http.StatusBadRequest, shared.CodeValidationError)
+
+	// The unique index maps to 409 APPEAL_CONFLICT.
+	store.createBanAppeal = func(ctx context.Context, arg db.CreateBanAppealParams) (db.BanAppeal, error) {
+		return db.BanAppeal{}, &pgconn.PgError{Code: "23505"}
+	}
+	e = harnessAuthEcho(banned, http.MethodPost, "/api/users/me/ban-appeal", uh.SubmitBanAppeal)
+	rec = doJSON(e, http.MethodPost, "/api/users/me/ban-appeal", `{"message":"again"}`)
+	assertErrCode(t, rec, http.StatusConflict, shared.CodeAppealConflict)
 }
 
 func TestUpdateMe_PartialFieldsApplied(t *testing.T) {

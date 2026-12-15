@@ -84,6 +84,7 @@ type accountTxStore interface {
 	DeleteLiveChatBansByUser(ctx context.Context, userID uuid.UUID) error
 	ClearLiveChatMessageDeletedBy(ctx context.Context, userID uuid.UUID) error
 	ClearLiveChatBanCreatedBy(ctx context.Context, userID uuid.UUID) error
+	DeleteBanAppealsByUser(ctx context.Context, userID uuid.UUID) error
 	TombstoneUser(ctx context.Context, id uuid.UUID) (db.User, error)
 }
 
@@ -433,6 +434,12 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 		}
 		if err := qtx.ClearLiveChatBanCreatedBy(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("clear live chat created_by: %v", err))
+		}
+		// TombstoneUser keeps the users row, so the ON DELETE CASCADE
+		// on ban_appeals never fires. Remove the account's appeals
+		// explicitly so no ban history survives the deletion.
+		if err := qtx.DeleteBanAppealsByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete ban appeals: %v", err))
 		}
 
 		// Step 13: tombstone. Username placeholder is

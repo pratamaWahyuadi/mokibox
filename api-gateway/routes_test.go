@@ -212,7 +212,11 @@ func TestAdminRoutesUseAdminPrefix(t *testing.T) {
 		{"GET", "/api/admin/comments/:id"},
 		{"POST", "/api/admin/users/:id/ban"},
 		{"DELETE", "/api/admin/users/:id/ban"},
+		{"GET", "/api/admin/ban-appeals"},
+		{"GET", "/api/admin/ban-appeals/:id"},
+		{"POST", "/api/admin/ban-appeals/:id/review"},
 		{"GET", "/api/users/me/ban"},
+		{"POST", "/api/users/me/ban-appeal"},
 	}
 	for _, w := range want {
 		key := w.method + " " + w.path

@@ -35,6 +35,9 @@ type adminReadStore interface {
 	GetUserByID(ctx context.Context, id uuid.UUID) (db.User, error)
 	GetUserProfileWithStats(ctx context.Context, arg db.GetUserProfileWithStatsParams) (db.GetUserProfileWithStatsRow, error)
 	ListVideosByUserForAdmin(ctx context.Context, arg db.ListVideosByUserForAdminParams) ([]db.ListVideosByUserForAdminRow, error)
+	GetBanAppealByID(ctx context.Context, id uuid.UUID) (db.BanAppeal, error)
+	GetBanAppealByIDWithUser(ctx context.Context, id uuid.UUID) (db.GetBanAppealByIDWithUserRow, error)
+	ListBanAppeals(ctx context.Context, arg db.ListBanAppealsParams) ([]db.ListBanAppealsRow, error)
 }
 
 // adminTxStore is the write surface executed inside one
@@ -48,6 +51,9 @@ type adminTxStore interface {
 	DecrementCommentsCountBy(ctx context.Context, arg db.DecrementCommentsCountByParams) error
 	BanUser(ctx context.Context, arg db.BanUserParams) (db.User, error)
 	UnbanUser(ctx context.Context, id uuid.UUID) (db.User, error)
+	SupersedeOpenBanAppealsForUser(ctx context.Context, userID uuid.UUID) error
+	CloseOpenBanAppealsForBan(ctx context.Context, banID uuid.UUID) error
+	ReviewBanAppeal(ctx context.Context, arg db.ReviewBanAppealParams) (db.BanAppeal, error)
 	InsertAdminAudit(ctx context.Context, arg db.InsertAdminAuditParams) (db.AdminAuditLog, error)
 }
 
@@ -332,6 +338,12 @@ func (h *AdminHandler) BanUser(c echo.Context) error {
 		}); err != nil {
 			return err
 		}
+		// A fresh ban period supersedes any still-open appeal from the
+		// previous period; the new ban_id gives the user one new appeal.
+		if err := q.SupersedeOpenBanAppealsForUser(ctx, targetID); err != nil {
+			slog.Error("admin ban user: supersede appeals", "err", err, "user_id", targetID, "admin_id", admin.ID)
+			return shared.Wrap(shared.ErrInternal, "supersede ban appeals")
+		}
 		banned = row
 		return nil
 	})
@@ -413,6 +425,12 @@ func (h *AdminHandler) UnbanUser(c echo.Context) error {
 			}
 			slog.Error("admin unban user: update", "err", err, "user_id", targetID, "admin_id", admin.ID)
 			return shared.Wrap(shared.ErrInternal, "unban user")
+		}
+		if target.BanID.Valid {
+			if err := q.CloseOpenBanAppealsForBan(ctx, target.BanID.UUID); err != nil {
+				slog.Error("admin unban user: close appeals", "err", err, "user_id", targetID, "admin_id", admin.ID)
+				return shared.Wrap(shared.ErrInternal, "close ban appeals")
+			}
 		}
 		return insertAudit(ctx, q, admin.ID, "user.unban", "user", targetID, map[string]any{
 			"old_ban_id":       oldBanID,

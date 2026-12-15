@@ -23,6 +23,19 @@ type AdminAuditLog struct {
 	CreatedAt   time.Time       `json:"created_at"`
 }
 
+type BanAppeal struct {
+	ID           uuid.UUID     `json:"id"`
+	BanID        uuid.UUID     `json:"ban_id"`
+	UserID       uuid.UUID     `json:"user_id"`
+	Message      string        `json:"message"`
+	Status       string        `json:"status"`
+	ReviewReason string        `json:"review_reason"`
+	ReviewedBy   uuid.NullUUID `json:"reviewed_by"`
+	ReviewedAt   sql.NullTime  `json:"reviewed_at"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+}
+
 type Comment struct {
 	ID        uuid.UUID     `json:"id"`
 	VideoID   uuid.UUID     `json:"video_id"`
