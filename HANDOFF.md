@@ -1090,3 +1090,14 @@ akun privat tidak muncul untuk anonim.
 
 `marketplace_cleanup_outbox` juga dipakai hapus akun (artefak `downloads/<video_id>/`).
 Pengirimannya jalan di api-gateway walau `MARKETPLACE_ENABLED=false`.
+
+## Chat DM berbasis user_id (Matrix application service)
+
+- Endpoint: `POST /api/chat/dm` (mulai/buka DM, idempoten) dan `POST /api/chat/resolve` (Matrix ID -> user). Tidak terdaftar bila `CHAT_AS_TOKEN` kosong.
+- Gateway membuat room atas nama pemanggil lewat application service (impersonation `?user_id=`), menyediakan akun peer bila belum pernah login, dan menulis `m.direct` untuk keduanya (Tuwunel tidak melakukannya sendiri). Room tanpa E2EE.
+- Idempotensi: tabel `chat_dm_rooms` (migrasi `022_chat_dm.sql`, forward-only, terapkan SEBELUM recreate api-gateway) + advisory lock per pasangan. Terbukti 8 request bersamaan -> 1 room.
+- Env baru: `CHAT_AS_TOKEN`, `CHAT_MATRIX_URL` (default `http://tuwunel:8008`), `CHAT_SERVER_NAME` (dari `TUWUNEL_SERVER_NAME`). Env gateway di `docker-compose.yml` eksplisit, sudah ditambahkan.
+- Urutan deploy: (1) migrasi 022; (2) generate token, isi `CHAT_AS_TOKEN` di `.env`; (3) daftarkan appservice di Tuwunel (lihat `deploy/tuwunel/appservice.example.yaml`, perintah `!admin appservices register` di Admin Room); (4) recreate api-gateway. Tanpa langkah 3, endpoint menjawab 503 `CHAT_UNAVAILABLE`.
+- Namespace appservice harus non-exclusive dan regex ditulis dengan SATU backslash; salah escape = `M_EXCLUSIVE`/503.
+- Aturan akses (semua 404): user tidak ada/tidak aktif, blokir di salah satu arah (`dm_blocks`), `listing_id` tanpa grant kontak aktif (`marketplace_contacts`). Akun privat tetap bisa di-chat.
+- Rate limit 20/menit per user untuk kedua endpoint.

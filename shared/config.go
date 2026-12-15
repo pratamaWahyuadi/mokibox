@@ -71,6 +71,13 @@ type APIConfig struct {
 	ChatJWTAudience string
 	ChatJWTTTL      time.Duration
 
+	// Chat DM (Matrix application service). The gateway creates
+	// direct rooms on behalf of users; disabled when ChatASToken is
+	// empty. ChatMatrixURL is the internal homeserver URL.
+	ChatMatrixURL  string
+	ChatServerName string
+	ChatASToken    string
+
 	// Cloudflare R2
 	R2AccountID       string
 	R2AccessKeyID     string
@@ -206,6 +213,12 @@ func LoadAPI() (*APIConfig, error) {
 	}
 	if c.ChatJWTTTL <= 0 || c.ChatJWTTTL > 5*time.Minute {
 		return nil, fmt.Errorf("CHAT_JWT_TTL must be in (0, 5m], got %s", c.ChatJWTTTL)
+	}
+	c.ChatMatrixURL = envOr("CHAT_MATRIX_URL", "http://tuwunel:8008")
+	c.ChatServerName = envOr("CHAT_SERVER_NAME", "chat.mokibox.my.id")
+	c.ChatASToken = os.Getenv("CHAT_AS_TOKEN")
+	if c.ChatASToken != "" && len(c.ChatASToken) < 32 {
+		return nil, fmt.Errorf("CHAT_AS_TOKEN must be at least 32 characters")
 	}
 	if c.ChatJWTSecret != "" && len(c.ChatJWTSecret) < 32 {
 		return nil, fmt.Errorf("CHAT_JWT_SECRET must be at least 32 characters")

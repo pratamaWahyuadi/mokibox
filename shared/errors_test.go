@@ -33,6 +33,8 @@ func TestErrorMapping(t *testing.T) {
 		{ErrRateLimited, http.StatusTooManyRequests, CodeRateLimited},
 		{ErrUsernameChangeCooldown, http.StatusTooManyRequests, CodeUsernameChangeCooldown},
 		{ErrUsernameTaken, http.StatusConflict, CodeUsernameTaken},
+		{ErrChatSelf, http.StatusBadRequest, CodeChatSelf},
+		{ErrChatUnavailable, http.StatusServiceUnavailable, CodeChatUnavailable},
 		{ErrInternal, http.StatusInternalServerError, CodeInternalError},
 	}
 	for _, c := range cases {
@@ -88,6 +90,8 @@ var allErrorCodes = map[ErrorCode]int{
 	CodeWebhookEventUnsupported: http.StatusBadRequest,
 	CodeRateLimited:             http.StatusTooManyRequests,
 	CodeLiveStopIncomplete:      http.StatusServiceUnavailable,
+	CodeChatSelf:                http.StatusBadRequest,
+	CodeChatUnavailable:         http.StatusServiceUnavailable,
 	CodeDMDeviceStale:           http.StatusConflict,
 	CodeDMKeyUnavailable:        http.StatusConflict,
 	CodeDMIdempotencyConflict:   http.StatusConflict,

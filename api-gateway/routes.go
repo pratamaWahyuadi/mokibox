@@ -61,6 +61,7 @@
 //   - DELETE /api/users/me                   (auth)
 //   - /api/marketplace/*                      (auth; MARKETPLACE_ENABLED)
 //   - POST /api/chat/token                   (auth; CHAT_JWT_SECRET set)
+//   - POST /api/chat/dm, /api/chat/resolve   (auth; CHAT_AS_TOKEN set)
 //   - POST /api/dm/device                    (auth + feature flag)
 //   - POST /api/dm/device/one-time-keys      (auth + feature flag)
 //   - GET  /api/dm/users/:id/key-bundle      (auth + feature flag)
@@ -342,6 +343,30 @@ func NewRouter(d RouterDeps) *echo.Echo {
 		}
 		chatH := handlers.NewChatHandler(d.Cfg.ChatJWTSecret, d.Cfg.ChatJWTIssuer, d.Cfg.ChatJWTAudience, d.Cfg.ChatJWTTTL)
 		api.POST("/chat/token", chatH.IssueToken, chatLimit)
+	}
+
+	// Chat DM by user id (Matrix application service). Off unless
+	// CHAT_AS_TOKEN is set.
+	if d.Cfg != nil && d.Cfg.ChatASToken != "" {
+		chatDMLimit, err := middleware.NewRateLimitAuth(middleware.RateLimitConfig{
+			Rate:          rate.Limit(20.0 / 60.0), // 20 per minute
+			Burst:         20,
+			TTL:           10 * time.Minute,
+			SweepInterval: 5 * time.Minute,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewRateLimitAuth for chat dm: %v", err))
+		}
+		matrix, err := shared.NewMatrixClient(d.Cfg.ChatMatrixURL, d.Cfg.ChatASToken, d.Cfg.ChatServerName)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewMatrixClient: %v", err))
+		}
+		chatDM, err := handlers.NewChatDMHandler(d.Queries, d.DB, matrix, d.R2, d.Cfg)
+		if err != nil {
+			panic(fmt.Sprintf("api-gateway: NewChatDMHandler: %v", err))
+		}
+		api.POST("/chat/dm", chatDM.StartDM, chatDMLimit)
+		api.POST("/chat/resolve", chatDM.ResolveUsers, chatDMLimit)
 	}
 
 	uh, err := handlers.NewUserHandler(d.Queries, d.R2, d.Queue, d.Cfg)
