@@ -42,15 +42,18 @@ func (q *Queries) CreateLiveStream(ctx context.Context, arg CreateLiveStreamPara
 	return i, err
 }
 
-const endAbandonedLiveStreamPath = `-- name: EndAbandonedLiveStreamPath :exec
+const endAbandonedLiveStreamPath = `-- name: EndAbandonedLiveStreamPath :execrows
 UPDATE live_streams
 SET status = 'ended', ended_at = NOW()
 WHERE path = $1 AND status <> 'ended'
 `
 
-func (q *Queries) EndAbandonedLiveStreamPath(ctx context.Context, path string) error {
-	_, err := q.db.ExecContext(ctx, endAbandonedLiveStreamPath, path)
-	return err
+func (q *Queries) EndAbandonedLiveStreamPath(ctx context.Context, path string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, endAbandonedLiveStreamPath, path)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const endLiveStream = `-- name: EndLiveStream :one
@@ -80,15 +83,34 @@ func (q *Queries) EndLiveStream(ctx context.Context, arg EndLiveStreamParams) (L
 	return i, err
 }
 
-const endLiveStreamsForHost = `-- name: EndLiveStreamsForHost :exec
+const endLiveStreamsForHost = `-- name: EndLiveStreamsForHost :many
 UPDATE live_streams
 SET status = 'ended', ended_at = NOW()
 WHERE host_user_id = $1 AND status <> 'ended'
+RETURNING id
 `
 
-func (q *Queries) EndLiveStreamsForHost(ctx context.Context, hostUserID uuid.UUID) error {
-	_, err := q.db.ExecContext(ctx, endLiveStreamsForHost, hostUserID)
-	return err
+func (q *Queries) EndLiveStreamsForHost(ctx context.Context, hostUserID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.QueryContext(ctx, endLiveStreamsForHost, hostUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getLiveStream = `-- name: GetLiveStream :one
@@ -168,28 +190,33 @@ func (q *Queries) GetLiveStreamWithHost(ctx context.Context, id uuid.UUID) (GetL
 	return i, err
 }
 
-const listAbandonedLiveStreamPaths = `-- name: ListAbandonedLiveStreamPaths :many
-SELECT path FROM live_streams
+const listAbandonedLiveStreams = `-- name: ListAbandonedLiveStreams :many
+SELECT id, path FROM live_streams
 WHERE status <> 'ended' AND created_at <= NOW() - INTERVAL '24 hours'
 `
+
+type ListAbandonedLiveStreamsRow struct {
+	ID   uuid.UUID `json:"id"`
+	Path string    `json:"path"`
+}
 
 // Janitor candidates are selected without changing the row. The handler
 // checks MediaMTX liveness first and only ends a row after its publisher
 // has been kicked successfully, so a failed kick stays retryable and a
 // stream that is still broadcasting past 24h is not killed.
-func (q *Queries) ListAbandonedLiveStreamPaths(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listAbandonedLiveStreamPaths)
+func (q *Queries) ListAbandonedLiveStreams(ctx context.Context) ([]ListAbandonedLiveStreamsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAbandonedLiveStreams)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []string{}
+	items := []ListAbandonedLiveStreamsRow{}
 	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
+		var i ListAbandonedLiveStreamsRow
+		if err := rows.Scan(&i.ID, &i.Path); err != nil {
 			return nil, err
 		}
-		items = append(items, path)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

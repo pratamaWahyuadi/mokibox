@@ -449,10 +449,13 @@ func TestLiveMediaMTXAuth(t *testing.T) {
 
 type stubLiveLifecycleStore struct {
 	stubLiveStore
-	paths           []string
-	endCalls        int
-	endedAbandoned  []string
-	endAbandonedErr error
+	paths                []string
+	abandoned            []db.ListAbandonedLiveStreamsRow
+	endedForHost         [][]uuid.UUID
+	endCalls             int
+	endedAbandoned       []string
+	endAbandonedErr      error
+	endAbandonedAffected int64
 }
 
 func (s *stubLiveLifecycleStore) ListLiveStreamPathsForHost(context.Context, uuid.UUID) ([]string, error) {
@@ -461,19 +464,33 @@ func (s *stubLiveLifecycleStore) ListLiveStreamPathsForHost(context.Context, uui
 	}
 	return s.paths, nil
 }
-func (s *stubLiveLifecycleStore) EndLiveStreamsForHost(context.Context, uuid.UUID) error {
+func (s *stubLiveLifecycleStore) EndLiveStreamsForHost(context.Context, uuid.UUID) ([]uuid.UUID, error) {
+	idx := s.endCalls
 	s.endCalls++
-	return nil
+	if idx < len(s.endedForHost) {
+		return s.endedForHost[idx], nil
+	}
+	return nil, nil
 }
-func (s *stubLiveLifecycleStore) ListAbandonedLiveStreamPaths(context.Context) ([]string, error) {
-	return s.paths, nil
+func (s *stubLiveLifecycleStore) ListAbandonedLiveStreams(context.Context) ([]db.ListAbandonedLiveStreamsRow, error) {
+	if s.abandoned != nil {
+		return s.abandoned, nil
+	}
+	rows := make([]db.ListAbandonedLiveStreamsRow, 0, len(s.paths))
+	for _, path := range s.paths {
+		rows = append(rows, db.ListAbandonedLiveStreamsRow{ID: uuid.New(), Path: path})
+	}
+	return rows, nil
 }
-func (s *stubLiveLifecycleStore) EndAbandonedLiveStreamPath(_ context.Context, path string) error {
+func (s *stubLiveLifecycleStore) EndAbandonedLiveStreamPath(_ context.Context, path string) (int64, error) {
 	if s.endAbandonedErr != nil {
-		return s.endAbandonedErr
+		return 0, s.endAbandonedErr
 	}
 	s.endedAbandoned = append(s.endedAbandoned, path)
-	return nil
+	if s.endAbandonedAffected != 0 {
+		return s.endAbandonedAffected, nil
+	}
+	return 1, nil
 }
 
 func TestLiveStopStreamsForHostEndsBeforeKickAndRetriesEnd(t *testing.T) {
@@ -491,6 +508,113 @@ func TestLiveStopStreamsForHostEndsBeforeKickAndRetriesEnd(t *testing.T) {
 	}
 	if store.endCalls != 2 {
 		t.Fatalf("EndLiveStreamsForHost calls = %d, want initial + final pass", store.endCalls)
+	}
+}
+
+func TestLiveEndStreamPublishesStreamEndedWhenKickFails(t *testing.T) {
+	streamID := uuid.New()
+	ownerID := uuid.New()
+	path := "u12345678_abcdef0123456789abcdef01"
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer mtx.Close()
+	store := stubLiveStore{
+		end: func(context.Context, db.EndLiveStreamParams) (db.LiveStream, error) {
+			return db.LiveStream{
+				ID: streamID, HostUserID: ownerID, Path: path, Status: "ended",
+				EndedAt: sql.NullTime{Time: time.Now().UTC(), Valid: true},
+			}, nil
+		},
+		get: func(context.Context, uuid.UUID) (db.LiveStream, error) { return db.LiveStream{}, sql.ErrNoRows },
+	}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &fakeLiveChatPublisher{}
+	h.Chat = testLiveChatHandler(t, &stubLiveChatStore{}, pub)
+	e := liveEcho(http.MethodPost, "/api/live/streams/:id/stop", h.EndStream, &db.User{ID: ownerID})
+	req := httptest.NewRequest(http.MethodPost, "/api/live/streams/"+streamID.String()+"/stop", nil)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+	if len(pub.published) != 1 {
+		t.Fatalf("published events = %d, want 1", len(pub.published))
+	}
+	if pub.published[0]["channel"] != "live:"+streamID.String() {
+		t.Errorf("channel = %v", pub.published[0]["channel"])
+	}
+	event, _ := pub.published[0]["data"].(map[string]any)
+	if event["type"] != "stream_ended" {
+		t.Errorf("event = %v, want stream_ended", event)
+	}
+}
+
+func TestLiveStopStreamsForHostPublishesStreamEnded(t *testing.T) {
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer mtx.Close()
+	firstID, finalID := uuid.New(), uuid.New()
+	store := &stubLiveLifecycleStore{
+		paths:        []string{"u12345678_abcdef0123456789abcdef01"},
+		endedForHost: [][]uuid.UUID{{firstID}, {finalID}},
+	}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &fakeLiveChatPublisher{}
+	h.Chat = testLiveChatHandler(t, &stubLiveChatStore{}, pub)
+	if err := h.StopStreamsForHost(context.Background(), uuid.New()); err != nil {
+		t.Fatalf("StopStreamsForHost: %v", err)
+	}
+	if len(pub.published) != 2 {
+		t.Fatalf("published events = %d, want 2", len(pub.published))
+	}
+	for i, wantID := range []uuid.UUID{firstID, finalID} {
+		if pub.published[i]["channel"] != "live:"+wantID.String() {
+			t.Errorf("event %d channel = %v, want live:%s", i, pub.published[i]["channel"], wantID)
+		}
+		event, _ := pub.published[i]["data"].(map[string]any)
+		if event["type"] != "stream_ended" {
+			t.Errorf("event %d = %v, want stream_ended", i, event)
+		}
+	}
+}
+
+func TestLiveSweepAbandonedStreamsPublishesStreamEnded(t *testing.T) {
+	streamID := uuid.New()
+	path := "u12345678_abcdef0123456789abcdef01"
+	mtx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer mtx.Close()
+	store := &stubLiveLifecycleStore{
+		abandoned: []db.ListAbandonedLiveStreamsRow{{ID: streamID, Path: path}},
+	}
+	h, err := NewLiveHandler(store, liveTestCfg(mtx.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &fakeLiveChatPublisher{}
+	h.Chat = testLiveChatHandler(t, &stubLiveChatStore{}, pub)
+	ended, err := h.SweepAbandonedStreams(context.Background())
+	if err != nil || ended != 1 {
+		t.Fatalf("SweepAbandonedStreams = %d, err=%v", ended, err)
+	}
+	if len(pub.published) != 1 {
+		t.Fatalf("published events = %d, want 1", len(pub.published))
+	}
+	if pub.published[0]["channel"] != "live:"+streamID.String() {
+		t.Errorf("channel = %v, want live:%s", pub.published[0]["channel"], streamID)
+	}
+	event, _ := pub.published[0]["data"].(map[string]any)
+	if event["type"] != "stream_ended" {
+		t.Errorf("event = %v, want stream_ended", event)
 	}
 }
 

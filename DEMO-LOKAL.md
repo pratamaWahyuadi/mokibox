@@ -68,19 +68,25 @@ apakah CA sudah dipercaya browser.
 ### c. Nyalakan semua layanan
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat up -d --build
 ```
+
+> **Live chat (Centrifugo) opsional.** Profile `live-chat` menyalakan container
+> `redis-centrifugo` + `centrifugo`. Gateway juga hanya mendaftarkan route chat
+> bila `.env` berisi `LIVE_CHAT_ENABLED=true` **dan** secret Centrifugo
+> (`CENTRIFUGO_API_KEY`, `CENTRIFUGO_TOKEN_SECRET`, `CENTRIFUGO_REDIS_PASSWORD`;
+> lihat `.env.example`). Tanpa itu, gateway tetap start dengan chat nonaktif.
 
 Tunggu 1–3 menit (build pertama lebih lama). Cek status:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml ps
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat ps
 ```
 
 Semua service harus `Up` / `healthy`. Jika ada yang restart, lihat log:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml logs --tail=50
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat logs --tail=50
 ```
 
 ### d. Cek cepat kesiapan (opsional, tanpa sudo)
@@ -160,6 +166,23 @@ Catatan:
 Yang sudah diuji otomatis: WHIP/RTMP publish → `is_live=true` → HLS 200 →
 WHEP menerima frame → stop → `ended`, HLS 404, retry stop 200, token lama
 ditolak, dan rekaman tersedia melalui `/playback/list` + `/playback/get`.
+
+### Demo Live Chat (Centrifugo)
+
+Aktifkan dengan `LIVE_CHAT_ENABLED=true` dan secret `CENTRIFUGO_*` di `.env`,
+lalu jalankan stack dengan `--profile live-chat` seperti langkah 1c. Panel chat
+ada di bagian bawah halaman **Live Streaming** setelah memilih stream.
+
+1. Buka stream di jendela biasa (login `test1` sebagai host) dan di jendela
+   Incognito (tanpa login sebagai tamu). Tamu bisa membaca, tetapi input kirim
+   terkunci.
+2. Login `test2` di jendela kedua. Kirim pesan dari kedua akun; pesan muncul
+   realtime tanpa refresh.
+3. Sebagai host, klik **hapus** pada pesan untuk melihat tombstone, atau klik
+   **ban** pada pesan untuk mem-ban penulisnya sekaligus menghapus semua
+   pesannya di stream itu. Kirim dari akun yang dibanned harus gagal (403).
+4. Stop stream; panel chat langsung read-only dan menampilkan event
+   `stream_ended`. Reload halaman tetap menampilkan history dari PostgreSQL.
 
 ---
 
@@ -265,6 +288,8 @@ Server hanya menyimpan ciphertext; kunci privat tidak pernah dikirim ke server.
 | Chat “Tidak dapat memulihkan sesi” | Sesi lama sekarang dibersihkan otomatis saat login. Ulangi klik **Masuk & Buka Chat** dan login `test1`/`test2`. |
 | Chat login kembali ke halaman awal | Cek `mokibox-element` berjalan dan `https://chat.mokibox.my.id/config.json` terbuka. |
 | Pesan lama tidak bisa dibaca akun kedua | Normal untuk E2EE. Login kedua akun dulu, baru kirim pesan baru. |
+| Panel live chat tidak muncul / token 404 | Pastikan `LIVE_CHAT_ENABLED=true`, secret `CENTRIFUGO_*` terisi, dan stack dinyalakan dengan `--profile live-chat`; cek `docker compose ... logs centrifugo api-gateway`. |
+| Live chat gagal WebSocket (403) | Origin halaman belum ada di `CENTRIFUGO_ALLOWED_ORIGINS`; nilai lokal default compose adalah `https://api.mokibox.my.id https://mokibox.my.id`. |
 | Kamera tidak bisa mulai | Izinkan kamera di browser; pastikan membuka `https://` (bukan `http://`); tutup aplikasi lain yang memakai kamera. |
 | `Kamera ditolak: The object can not be found here` | Laptop tidak mendeteksi kamera sama sekali (cek `ls /dev/video*`). Coba Fn+F8 (toggle kamera Lenovo), cek BIOS, lalu restart. Untuk demo tetap jalan, pakai **🎬 Demo Live tanpa Kamera**. |
 | HLS 404/500 | Tunggu 2–5 detik, klik **Tonton via HLS** lagi, atau pakai **WHEP**. Pastikan publisher H264 (lihat log halaman). |
@@ -278,14 +303,14 @@ Server hanya menyimpan ciphertext; kunci privat tidak pernah dikirim ke server.
 Matikan tanpa menghapus data:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml down
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat down
 ```
 
 Hapus data aplikasi demo (database MokiBox, chat Tuwunel, foto RustFS) —
 **hati-hati**:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml down -v
+docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat down -v
 ```
 
 Perintah itu **tidak** menghapus akun/app Zitadel karena Zitadel berjalan di

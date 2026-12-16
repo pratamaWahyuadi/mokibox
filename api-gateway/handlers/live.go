@@ -45,6 +45,11 @@ type LiveHandler struct {
 	Queries liveStore
 	Cfg     *shared.APIConfig
 	HTTP    *http.Client
+	// Chat is optional; when LIVE_CHAT_ENABLED is on, every stream-ending path
+	// (host stop, account lifecycle, abandoned sweep) publishes a stream_ended
+	// event so connected chat clients switch to read-only immediately instead
+	// of waiting for their next status poll.
+	Chat *LiveChatHandler
 }
 
 const (
@@ -201,6 +206,12 @@ func (h *LiveHandler) EndStream(c echo.Context) error {
 	} else if err != nil {
 		slog.Error("EndLiveStream failed", "err", err, "stream_id", id, "user_id", user.ID)
 		return shared.RespondError(c, shared.Wrap(shared.ErrInternal, "end live stream"))
+	}
+	// Publish as soon as the row is known to be ended, before the publisher
+	// kick. A failed kick still returns 503 for retry, but chat clients must
+	// already switch to read-only instead of waiting for that retry.
+	if h.Chat != nil {
+		h.Chat.PublishStreamEnded(ctx, stream.ID)
 	}
 	if err := h.kickLivePathWithVerification(ctx, stream.Path); err != nil {
 		return shared.RespondError(c, shared.NewAPIError(shared.CodeLiveStopIncomplete,
@@ -453,9 +464,9 @@ func (h *LiveHandler) kickLivePathWithVerification(ctx context.Context, path str
 
 type liveHostLifecycleStore interface {
 	ListLiveStreamPathsForHost(context.Context, uuid.UUID) ([]string, error)
-	EndLiveStreamsForHost(context.Context, uuid.UUID) error
-	ListAbandonedLiveStreamPaths(context.Context) ([]string, error)
-	EndAbandonedLiveStreamPath(context.Context, string) error
+	EndLiveStreamsForHost(context.Context, uuid.UUID) ([]uuid.UUID, error)
+	ListAbandonedLiveStreams(context.Context) ([]db.ListAbandonedLiveStreamsRow, error)
+	EndAbandonedLiveStreamPath(context.Context, string) (int64, error)
 }
 
 // StopStreamsForHost is idempotent. It ends every row first so new publish
@@ -468,9 +479,11 @@ func (h *LiveHandler) StopStreamsForHost(ctx context.Context, hostUserID uuid.UU
 	if !ok {
 		return fmt.Errorf("live host lifecycle store is not configured")
 	}
-	if err := store.EndLiveStreamsForHost(ctx, hostUserID); err != nil {
+	endedIDs, err := store.EndLiveStreamsForHost(ctx, hostUserID)
+	if err != nil {
 		return fmt.Errorf("end host live streams: %w", err)
 	}
+	h.publishStreamEnded(ctx, endedIDs...)
 	paths, err := store.ListLiveStreamPathsForHost(ctx, hostUserID)
 	if err != nil {
 		return fmt.Errorf("list host live paths: %w", err)
@@ -484,10 +497,22 @@ func (h *LiveHandler) StopStreamsForHost(ctx context.Context, hostUserID uuid.UU
 	// Catch a stream inserted while the kicks were in flight. Publish auth is
 	// already denied for ended rows; this second end closes the remaining
 	// create-during-delete window before the account row disappears.
-	if err := store.EndLiveStreamsForHost(ctx, hostUserID); err != nil {
+	finalIDs, err := store.EndLiveStreamsForHost(ctx, hostUserID)
+	if err != nil {
 		errs = append(errs, fmt.Errorf("final end host live streams: %w", err))
+	} else {
+		h.publishStreamEnded(ctx, finalIDs...)
 	}
 	return errors.Join(errs...)
+}
+
+func (h *LiveHandler) publishStreamEnded(ctx context.Context, streamIDs ...uuid.UUID) {
+	if h.Chat == nil {
+		return
+	}
+	for _, id := range streamIDs {
+		h.Chat.PublishStreamEnded(ctx, id)
+	}
 }
 
 // SweepAbandonedStreams ends old streams that are no longer broadcasting.
@@ -501,11 +526,11 @@ func (h *LiveHandler) SweepAbandonedStreams(ctx context.Context) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("live host lifecycle store is not configured")
 	}
-	oldPaths, err := store.ListAbandonedLiveStreamPaths(ctx)
+	candidates, err := store.ListAbandonedLiveStreams(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list abandoned live streams: %w", err)
 	}
-	if len(oldPaths) == 0 {
+	if len(candidates) == 0 {
 		return 0, nil
 	}
 	// A failed MediaMTX request must NOT be interpreted as "all paths are
@@ -522,18 +547,25 @@ func (h *LiveHandler) SweepAbandonedStreams(ctx context.Context) (int, error) {
 	}
 	var errs []error
 	ended := 0
-	for _, path := range oldPaths {
-		if ready[path] {
+	for _, candidate := range candidates {
+		if ready[candidate.Path] {
 			continue
 		}
-		if err := h.kickLivePathWithVerification(ctx, path); err != nil {
-			errs = append(errs, fmt.Errorf("kick abandoned live path %s: %w", path, err))
+		if err := h.kickLivePathWithVerification(ctx, candidate.Path); err != nil {
+			errs = append(errs, fmt.Errorf("kick abandoned live path %s: %w", candidate.Path, err))
 			continue
 		}
-		if err := store.EndAbandonedLiveStreamPath(ctx, path); err != nil {
-			errs = append(errs, fmt.Errorf("end abandoned live path %s: %w", path, err))
+		affected, err := store.EndAbandonedLiveStreamPath(ctx, candidate.Path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("end abandoned live path %s: %w", candidate.Path, err))
 			continue
 		}
+		if affected == 0 {
+			// Another stop/sweep ended the row while the kick was in flight;
+			// that path owns the stream_ended publication.
+			continue
+		}
+		h.publishStreamEnded(ctx, candidate.ID)
 		ended++
 	}
 	return ended, errors.Join(errs...)
