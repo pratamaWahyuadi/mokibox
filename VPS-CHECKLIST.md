@@ -1,7 +1,7 @@
 # Checklist Upload ke VPS (untuk teman/reviewer)
 
 Dokumen ini hanya panduan. **Jangan jalankan `docker-compose.local.yml` di VPS.**
-Stack lokal sudah lolos QC: 12 PASS, 0 FAIL; 34 OK demo; 0 vulnerability;
+Stack lokal sudah lolos QC: 14 PASS, 0 FAIL; 34 OK demo; 0 vulnerability;
 E2E Live + Replay, Shop, dan Chat berhasil.
 
 ## 1. Siapkan DNS, TLS, dan firewall
@@ -37,7 +37,27 @@ LIVE_RTMP_HOST=live.mokibox.my.id
 LIVE_PUBLIC_URL=https://live.mokibox.my.id
 TUWUNEL_SERVER_NAME=chat.mokibox.my.id
 TUWUNEL_PUBLIC_URL=https://chat.mokibox.my.id
+# Live chat (Centrifugo v6). Semua secret harus diisi sebelum compose up.
+LIVE_CHAT_ENABLED=true
+CENTRIFUGO_API_URL=http://centrifugo:8001
+CENTRIFUGO_WS_URL=wss://api.mokibox.my.id/centrifugo/connection/websocket
+CENTRIFUGO_API_KEY=<openssl rand -hex 32>
+CENTRIFUGO_TOKEN_SECRET=<openssl rand -hex 32>
+CENTRIFUGO_REDIS_PASSWORD=<openssl rand -hex 24>
+CENTRIFUGO_ALLOWED_ORIGINS="https://mokibox.my.id https://www.mokibox.my.id https://api.mokibox.my.id"
+CENTRIFUGO_CONNECTION_LIMIT=10
+CENTRIFUGO_CLIENT_CONNECTION_LIMIT=200
+LIVE_CHAT_RETENTION=168h
+# Wajib agar `make up` ikut menyalakan profile live-chat (Centrifugo + Redis).
+COMPOSE_PROFILES=live-chat
 ```
+
+`CENTRIFUGO_API_KEY` dan `CENTRIFUGO_TOKEN_SECRET` dipakai gateway dan
+Centrifugo sekaligus, jadi jangan diubah hanya di satu tempat. Redis chat
+(`redis-centrifugo`) terpisah dari Redis aplikasi/Asynq. `CENTRIFUGO_CONNECTION_LIMIT`
+adalah batas per user; `CENTRIFUGO_CLIENT_CONNECTION_LIMIT` membatasi total
+koneksi node untuk menahan tamu yang merotasi `guest_id`. Pasang juga
+`limit_conn` per IP di location `/centrifugo/` sesuai `HANDOFF.md`.
 
 Gunakan secret acak untuk database, Redis, `MEDIA_TOKEN_SECRET`, dan
 `LIVE_AUTH_SECRET` (`openssl rand -hex 32`). Jangan memakai `.env` lokal atau
@@ -61,8 +81,10 @@ https://chat.mokibox.my.id/_matrix/client/unstable/login/sso/callback/<ZITADEL_C
 ```
 
 Terapkan seluruh migrasi secara berurutan pada database production **setelah
-backup**. Migrasi `009–011` (DM), `012–016` (Marketplace), dan `017` (Live)
-wajib ada sebelum fitur diaktifkan.
+backup**. Migrasi `009–011` (DM), `012–016` (Marketplace), `017` (Live), dan
+`023_live_chat.sql` wajib ada sebelum fitur diaktifkan. `023` membuat
+`live_chat_messages`/`live_chat_bans`; terapkan **sebelum** recreate gateway
+ber-`LIVE_CHAT_ENABLED=true`.
 
 Hashtag memakai migrasi **`019_hashtags.sql`** (forward-only, `IF NOT EXISTS`
 sehingga aman dijalankan ulang). Setelah migrasi, jalankan
@@ -83,10 +105,14 @@ make up
 
 `make up` memakai `docker-compose.yml` + `docker-compose.ports.yml` secara
 eksplisit, sehingga `docker-compose.override.yml` lokal tidak ikut termuat.
-Untuk pemeriksaan konfigurasi tanpa menjalankan container:
+Service `redis-centrifugo` dan `centrifugo` berada di profile `live-chat`;
+pastikan `COMPOSE_PROFILES=live-chat` ada di `.env` (atau tambahkan
+`--profile live-chat` pada perintah compose) bila live chat diaktifkan, kalau
+tidak kedua container itu tidak ikut start. Untuk pemeriksaan konfigurasi tanpa
+menjalankan container:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.ports.yml config -q
+docker compose -f docker-compose.yml -f docker-compose.ports.yml --profile live-chat config -q
 ```
 
 Jangan pernah memakai `down -v` pada database production.
@@ -125,6 +151,33 @@ Di Swagger (`https://api.mokibox.my.id/api/docs/`):
    `/playback/get?...&format=mp4`. File harus MP4 dan dapat diputar.
 
 Perhatikan kapasitas volume `liverecordings`; retensi default 24 jam.
+
+### 6a. Verifikasi Live Chat (Centrifugo)
+
+1. Pastikan `migrations/023_live_chat.sql` sudah diterapkan dan container baru
+   sehat: `docker compose ... ps redis-centrifugo centrifugo`.
+2. Buat stream baru dari halaman demo atau Swagger. `GET
+   /api/live/streams/<id>/chat/token` tanpa login harus 200 dengan
+   `read_only=true`, `can_send=false`, dan `channel=live:<id>`.
+3. Buka `https://api.mokibox.my.id/demo/live.html`, pilih stream, lalu login
+   sebagai user kedua. Kirim pesan; host harus menerima pesan realtime tanpa
+   refresh. Reload halaman harus memuat history dari PostgreSQL.
+4. Login sebagai host, hapus pesan; penerima lain harus melihat tombstone.
+   Pastikan tombol **ban** di tiap pesan berfungsi (memakai `author.id`), atau
+   ban lewat `POST .../chat/bans`: semua pesan user kedua harus langsung
+   menjadi tombstone (`deleted_message_ids` berisi id pesannya), kirim dari
+   user kedua harus 403, dan user itu tetap bisa membaca. Unban harus 204.
+5. Stop stream; UI harus langsung read-only (event `stream_ended`) dan kirim
+   pesan harus 409 `LIVE_CHAT_STREAM_ENDED`. Stream yang diakhiri lewat
+   hapus/nonaktif akun atau janitor abandoned juga mengirim `stream_ended`.
+6. Jika ada masalah, cek `docker compose logs centrifugo api-gateway` dan
+   pastikan origin halaman ada di `CENTRIFUGO_ALLOWED_ORIGINS` (403 pada
+   handshake = origin ditolak, bukan masalah token).
+7. Smoke tersedia di repo dan aman dijalankan terhadap staging/VPS dengan
+   akun uji:
+   `go run ./scripts/smoketest/phase15_live_chat` (HTTP) dan
+   `python3 scripts/local/live_chat_ws_probe.py` (WebSocket). Jangan jalankan
+   retensi (`SMOKE_CHAT_RETENTION=1`) pada database production.
 
 ## 7. Verifikasi Chat
 
