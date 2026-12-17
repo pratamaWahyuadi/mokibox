@@ -238,9 +238,9 @@ type liveChatBanData struct {
 // and a user token otherwise. AuthenticateOptional has already rejected a
 // present-but-invalid token with 401.
 func (h *LiveChatHandler) GetToken(c echo.Context) error {
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	ctx := c.Request().Context()
 	stream, err := h.Queries.GetLiveStream(ctx, streamID)
@@ -332,9 +332,9 @@ func (h *LiveChatHandler) GetToken(c echo.Context) error {
 // rows are returned as tombstones so a reconnect can remove a message even
 // when the realtime delete publication was lost.
 func (h *LiveChatHandler) ListMessages(c echo.Context) error {
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	limit := int32(50)
 	if raw := c.QueryParam("limit"); raw != "" {
@@ -381,9 +381,9 @@ func (h *LiveChatHandler) ListMessages(c echo.Context) error {
 // Presence returns cached server-side presence stats. It is public; the
 // browser never has presence permission on the Centrifugo channel.
 func (h *LiveChatHandler) Presence(c echo.Context) error {
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	ctx := c.Request().Context()
 	if _, err := h.Queries.GetLiveStream(ctx, streamID); err != nil {
@@ -436,9 +436,9 @@ func (h *LiveChatHandler) SendMessage(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	ctx := c.Request().Context()
 	stream, err := h.Queries.GetLiveStream(ctx, streamID)
@@ -563,9 +563,9 @@ func (h *LiveChatHandler) DeleteMessage(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	messageID, err := strconv.ParseInt(c.Param("message_id"), 10, 64)
 	if err != nil || messageID < 1 {
@@ -611,9 +611,9 @@ func (h *LiveChatHandler) ListBans(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	ctx := c.Request().Context()
 	stream, err := h.Queries.GetLiveStream(ctx, streamID)
@@ -645,9 +645,9 @@ func (h *LiveChatHandler) BanUser(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	var req liveChatBanRequest
 	if err := bindLiveChatJSON(c, &req); err != nil {
@@ -764,9 +764,9 @@ func (h *LiveChatHandler) UnbanUser(c echo.Context) error {
 	if !ok || user == nil {
 		return shared.RespondError(c, shared.Wrap(shared.ErrUnauthorized, "no authenticated user"))
 	}
-	streamID, err := parseLiveStreamID(c)
-	if err != nil {
-		return err
+	streamID, validID := parseLiveStreamID(c)
+	if !validID {
+		return shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
 	}
 	targetID, err := uuid.Parse(c.Param("user_id"))
 	if err != nil {
@@ -910,12 +910,9 @@ func (h *LiveChatHandler) unavailable(c echo.Context, contextMsg string, err err
 		WithCause(err).WithStatus(http.StatusServiceUnavailable))
 }
 
-func parseLiveStreamID(c echo.Context) (uuid.UUID, error) {
+func parseLiveStreamID(c echo.Context) (uuid.UUID, bool) {
 	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		return uuid.Nil, shared.RespondError(c, shared.Wrap(shared.ErrValidation, "invalid stream id"))
-	}
-	return id, nil
+	return id, err == nil
 }
 
 func bindLiveChatJSON(c echo.Context, dst any) error {
