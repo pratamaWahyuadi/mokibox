@@ -1,8 +1,6 @@
 # LOCAL DEMO ONLY — full-featured stack (Live + Marketplace + DM relay +
 # Tuwunel + MinIO + TLS). Never use on VPS. Start with:
-#   docker compose -f docker-compose.yml -f docker-compose.local.yml --profile live-chat up -d --build
-# Live chat (Centrifugo) is opt-in: set LIVE_CHAT_ENABLED=true and the
-# CENTRIFUGO_* secrets in .env, then start with --profile live-chat.
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 #
 # Requires:
 #   - deploy/local/certs/{local.pem,local-key.pem,ca/rootCA.pem} (mkcert)
@@ -50,13 +48,10 @@ services:
       ZITADEL_ISSUER_URL: ${ZITADEL_ISSUER_URL}
       R2_ENDPOINT: ${R2_ENDPOINT}
       API_BASE_URL: ${API_BASE_URL}
-      # Local demo enables Live + Marketplace + DM relay by default.
-      # Live chat stays opt-in so an older .env without Centrifugo secrets
-      # still starts the gateway; set LIVE_CHAT_ENABLED=true to enable it.
+      # Local demo enables all three features.
       DM_E2EE_ENABLED: "true"
       MARKETPLACE_ENABLED: "true"
       LIVE_ENABLED: "true"
-      LIVE_CHAT_ENABLED: ${LIVE_CHAT_ENABLED:-false}
       # Trust the mkcert CA for HTTPS calls to Zitadel / MinIO.
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
@@ -79,12 +74,6 @@ services:
       SSL_CERT_FILE: /certs/rootCA.pem
     volumes:
       - ./deploy/local/certs/ca/rootCA.pem:/certs/rootCA.pem:ro
-
-  # Keep the local demo origin explicit. The local demo is served from
-  # https://api.mokibox.my.id, and an operator .env may override the default.
-  centrifugo:
-    environment:
-      CENTRIFUGO_CLIENT_ALLOWED_ORIGINS: "https://api.mokibox.my.id https://mokibox.my.id"
 
   nginx:
     ports:

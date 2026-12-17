@@ -98,10 +98,6 @@ var allErrorCodes = map[ErrorCode]int{
 	CodeDMInboxFull:             http.StatusConflict,
 	CodeUsernameChangeCooldown:  http.StatusTooManyRequests,
 	CodeUsernameTaken:           http.StatusConflict,
-	CodeLiveChatStreamEnded:     http.StatusConflict,
-	CodeLiveChatConflict:        http.StatusConflict,
-	CodeLiveChatPublishFailed:   http.StatusServiceUnavailable,
-	CodeLiveChatUnavailable:     http.StatusServiceUnavailable,
 	CodeInternalError:           http.StatusInternalServerError,
 }
 
