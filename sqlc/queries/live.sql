@@ -47,21 +47,20 @@ RETURNING *;
 -- name: ListLiveStreamPathsForHost :many
 SELECT path FROM live_streams WHERE host_user_id = $1;
 
--- name: EndLiveStreamsForHost :many
+-- name: EndLiveStreamsForHost :exec
 UPDATE live_streams
 SET status = 'ended', ended_at = NOW()
-WHERE host_user_id = $1 AND status <> 'ended'
-RETURNING id;
+WHERE host_user_id = $1 AND status <> 'ended';
 
 -- Janitor candidates are selected without changing the row. The handler
 -- checks MediaMTX liveness first and only ends a row after its publisher
 -- has been kicked successfully, so a failed kick stays retryable and a
 -- stream that is still broadcasting past 24h is not killed.
--- name: ListAbandonedLiveStreams :many
-SELECT id, path FROM live_streams
+-- name: ListAbandonedLiveStreamPaths :many
+SELECT path FROM live_streams
 WHERE status <> 'ended' AND created_at <= NOW() - INTERVAL '24 hours';
 
--- name: EndAbandonedLiveStreamPath :execrows
+-- name: EndAbandonedLiveStreamPath :exec
 UPDATE live_streams
 SET status = 'ended', ended_at = NOW()
 WHERE path = $1 AND status <> 'ended';
