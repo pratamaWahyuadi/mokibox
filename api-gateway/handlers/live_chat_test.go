@@ -247,6 +247,63 @@ func liveChatStream() db.LiveStream {
 }
 
 // ---------------------------------------------------------------------------
+// Invalid stream id.
+// ---------------------------------------------------------------------------
+
+func TestLiveChatInvalidStreamIDWritesOneValidationEnvelope(t *testing.T) {
+	viewer := viewerUser()
+	h := testLiveChatHandler(t, &stubLiveChatStore{}, &fakeLiveChatPublisher{})
+	banTarget := uuid.NewString()
+
+	tests := []struct {
+		name     string
+		method   string
+		route    string
+		target   string
+		body     string
+		handler  echo.HandlerFunc
+		optional bool
+	}{
+		{"token", http.MethodGet, "/api/live/streams/:id/chat/token", "/api/live/streams/abc/chat/token", "", h.GetToken, true},
+		{"history", http.MethodGet, "/api/live/streams/:id/chat/messages", "/api/live/streams/abc/chat/messages", "", h.ListMessages, true},
+		{"presence", http.MethodGet, "/api/live/streams/:id/chat/presence", "/api/live/streams/abc/chat/presence", "", h.Presence, true},
+		{"send", http.MethodPost, "/api/live/streams/:id/chat/messages", "/api/live/streams/abc/chat/messages", `{"client_msg_id":"` + uuid.NewString() + `","body":"hi"}`, h.SendMessage, false},
+		{"delete", http.MethodDelete, "/api/live/streams/:id/chat/messages/:message_id", "/api/live/streams/abc/chat/messages/1", "", h.DeleteMessage, false},
+		{"list bans", http.MethodGet, "/api/live/streams/:id/chat/bans", "/api/live/streams/abc/chat/bans", "", h.ListBans, false},
+		{"ban", http.MethodPost, "/api/live/streams/:id/chat/bans", "/api/live/streams/abc/chat/bans", `{"user_id":"` + banTarget + `"}`, h.BanUser, false},
+		{"unban", http.MethodDelete, "/api/live/streams/:id/chat/bans/:user_id", "/api/live/streams/abc/chat/bans/" + banTarget, "", h.UnbanUser, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var user *db.User
+			if !tt.optional {
+				user = &viewer
+			}
+			e := liveChatEcho(h, user, tt.optional, tt.method, tt.route, tt.handler)
+			rec := liveChatRequest(e, tt.method, tt.target, tt.body, user != nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+			}
+			// json.Unmarshal rejects trailing data, so this catches the old
+			// behaviour where the handler wrote VALIDATION_ERROR and then
+			// continued to write NOT_FOUND into the same response.
+			var env struct {
+				Error struct {
+					Code shared.ErrorCode `json:"code"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+				t.Fatalf("response must be exactly one JSON envelope: %v; body=%s", err, rec.Body.String())
+			}
+			if env.Error.Code != shared.CodeValidationError {
+				t.Fatalf("code = %s, want %s; body=%s", env.Error.Code, shared.CodeValidationError, rec.Body.String())
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Token.
 // ---------------------------------------------------------------------------
 

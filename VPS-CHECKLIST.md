@@ -83,8 +83,10 @@ https://chat.mokibox.my.id/_matrix/client/unstable/login/sso/callback/<ZITADEL_C
 Terapkan seluruh migrasi secara berurutan pada database production **setelah
 backup**. Migrasi `009–011` (DM), `012–016` (Marketplace), `017` (Live), dan
 `023_live_chat.sql` wajib ada sebelum fitur diaktifkan. `023` membuat
-`live_chat_messages`/`live_chat_bans`; terapkan **sebelum** recreate gateway
-ber-`LIVE_CHAT_ENABLED=true`.
+`live_chat_messages`/`live_chat_bans`; terapkan **sebelum recreate gateway**,
+bukan hanya sebelum menyalakan `LIVE_CHAT_ENABLED=true`. Jalur hapus akun dan
+webhook `user.removed` menyentuh tabel `live_chat_*` meskipun flag chat OFF,
+jadi tanpa migrasi 023 keduanya bisa gagal 500.
 
 Hashtag memakai migrasi **`019_hashtags.sql`** (forward-only, `IF NOT EXISTS`
 sehingga aman dijalankan ulang). Setelah migrasi, jalankan
