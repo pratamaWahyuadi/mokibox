@@ -207,3 +207,25 @@ func TestShareRoutesAcceptGetAndHead(t *testing.T) {
 		}
 	}
 }
+
+// Playlists once shared the webhook limiter (30/min per IP), so
+// one viewer scrolling normally was throttled.
+func TestPlaylistIsNotThrottledByNormalViewing(t *testing.T) {
+	router := newRouteTestRouter(t, false, false)
+	path := "/api/videos/33333333-3333-3333-3333-333333333333/playlist.m3u8?token=bad"
+	throttledAt := 0
+	for i := 1; i <= PlaylistRateLimitBurst+20; i++ {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code == http.StatusTooManyRequests {
+			throttledAt = i
+			break
+		}
+	}
+	if throttledAt != 0 && throttledAt <= PlaylistRateLimitBurst {
+		t.Fatalf("throttled at request %d, want at least %d allowed", throttledAt, PlaylistRateLimitBurst)
+	}
+	if throttledAt == 0 {
+		t.Fatal("playlist endpoint is not rate limited at all")
+	}
+}

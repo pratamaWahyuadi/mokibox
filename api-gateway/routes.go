@@ -132,6 +132,14 @@ type RouterDeps struct {
 	WebhookSigningKey string
 }
 
+// Playlist limits per viewer (user, else client IP). The burst
+// covers a fast scroll through ~60 videos before the refill
+// rate applies.
+const (
+	PlaylistRateLimitPerMin = 240.0
+	PlaylistRateLimitBurst  = 120
+)
+
 // NewRouter returns a fully wired *echo.Echo with the
 // phase-3 routes registered. It does not start the
 // server; main.go is responsible for e.Start.
@@ -276,6 +284,20 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	}, trustedProxyCIDRs)
 	if err != nil {
 		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for video detail: %v", err))
+	}
+
+	// Playlists used to share the webhook limiter (30/min per
+	// IP), which ordinary viewing exhausts: every video costs a
+	// master plus at least one variant request, and hls.js sends
+	// no JWT, so viewers behind one NAT share the bucket.
+	playlistRateLimit, err := middleware.NewRateLimitOptionalAuth(middleware.RateLimitConfig{
+		Rate:          rate.Limit(PlaylistRateLimitPerMin / 60.0),
+		Burst:         PlaylistRateLimitBurst,
+		TTL:           10 * time.Minute,
+		SweepInterval: 5 * time.Minute,
+	}, trustedProxyCIDRs)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewRateLimitOptionalAuth for playlist: %v", err))
 	}
 
 	if d.Cfg != nil && d.Cfg.DME2EEEnabled {
@@ -484,7 +506,7 @@ func NewRouter(d RouterDeps) *echo.Echo {
 			Verifier: d.AuthVerifier,
 			Queries:  d.Queries,
 		}),
-		webhookRateLimit)
+		playlistRateLimit)
 
 	// Issue #120: public video share surface. The canonical
 	// share URL is <PUBLIC_WEB_URL>/v/:id (defaults to the API
@@ -526,6 +548,15 @@ func NewRouter(d RouterDeps) *echo.Echo {
 	api.POST("/videos/:id/like", sh.LikeVideo)
 	api.DELETE("/videos/:id/like", sh.UnlikeVideo)
 	api.POST("/videos/:id/view", sh.TrackView)
+
+	// Issue #65: saved videos. Save/unsave are idempotent 204s.
+	favH, err := handlers.NewFavoriteHandler(d.Queries, d.R2, d.Cfg)
+	if err != nil {
+		panic(fmt.Sprintf("api-gateway: NewFavoriteHandler: %v", err))
+	}
+	api.POST("/videos/:id/save", favH.SaveVideo)
+	api.DELETE("/videos/:id/save", favH.UnsaveVideo)
+	api.GET("/me/saved", favH.ListSaved)
 
 	// Phase 7.B: comments. Create + reply mutate
 	// comments_count inside a tx; delete removes the

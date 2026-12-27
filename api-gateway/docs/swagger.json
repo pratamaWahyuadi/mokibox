@@ -4078,6 +4078,87 @@
           }
         }
       }
+    },
+    "/api/videos/{id}/save": {
+      "post": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "saveVideo",
+        "summary": "Save (bookmark) a video. Idempotent; 404 when the video is not visible to the caller.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. Repeating the call gives the same result."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "unsaveVideo",
+        "summary": "Remove a video from the saved list. Idempotent.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/VideoId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. Repeating the call gives the same result."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/me/saved": {
+      "get": {
+        "tags": [
+          "Social"
+        ],
+        "operationId": "listSavedVideos",
+        "summary": "The caller's saved videos, most recently saved first.",
+        "description": "Only videos the caller can still watch are listed: READY, active owner, and public, own, or followed account.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page envelope: data = [VideoObject]",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HashtagVideosPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Validation"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4568,6 +4649,10 @@
             "type": "string",
             "nullable": true,
             "description": "Canonical public share URL (PUBLIC_WEB_URL/v/<id>). Always present for READY videos owned by a non-private account; null for private-owner or non-READY videos. Never derived from the request Host header."
+          },
+          "saved_by_me": {
+            "type": "boolean",
+            "description": "True when the caller saved this video. Always false for anonymous callers."
           }
         },
         "required": [
@@ -4588,7 +4673,8 @@
           "user",
           "hashtags",
           "can_download",
-          "share_url"
+          "share_url",
+          "saved_by_me"
         ]
       },
       "UserVideoItem": {
@@ -4662,6 +4748,10 @@
             "type": "boolean",
             "nullable": true,
             "description": "Per-video owner switch. Present ONLY for the owner (is_owner=true); omitted for anonymous and non-owner callers because it is owner configuration."
+          },
+          "saved_by_me": {
+            "type": "boolean",
+            "nullable": true
           }
         },
         "required": [
@@ -4680,7 +4770,8 @@
           "hls_playlist_url",
           "liked_by_me",
           "is_owner",
-          "can_download"
+          "can_download",
+          "saved_by_me"
         ]
       },
       "CommentObject": {

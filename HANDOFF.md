@@ -1,5 +1,22 @@
 # Handoff — Domain-Asli Lokal (fase migrasi) → Prod-VPS next
 
+## Update 2026-12-27 — Link share ke web, video tersimpan (#65), limit playlist
+
+- **Share:** `share_url` harus memakai origin WEB. Set `PUBLIC_WEB_URL` dan
+  `PUBLIC_APP_URL` ke `https://mokibox.my.id` di `.env` VPS. MokiBox-web melayani
+  `/v/<id>` dan `/v/<id>/thumbnail`; deploy web **sebelum** mengubah env ini,
+  kalau tidak link share menjadi 404.
+- **Video tersimpan:** migrasi `024_favorites.sql` (idempoten; 021 dan 023 dipakai
+  PR #130 dan #167), `POST|DELETE /api/videos/:id/save`, `GET /api/me/saved`,
+  `VideoObject.saved_by_me`. Migrasi wajib terpasang **sebelum** gateway baru jalan
+  karena semua query VideoObject membaca tabel `favorites`.
+- **Playlist HLS** punya limiter sendiri (240/menit, burst 120 per viewer).
+  Sebelumnya menumpang limiter webhook 30/menit dan menonton normal kena 429.
+- **IP pengunjung web:** MokiBox-web mengirim `X-Moki-Client-IP`. Vhost aaPanel
+  `mokibox.my.id` mengambil IP asli dari `CF-Connecting-IP` (hanya dari range
+  Cloudflare), vhost `api.mokibox.my.id` memercayai `X-Moki-Client-IP` hanya dari
+  IP VPS sendiri.
+
 ## Update 2026-12-09 — Issue #131: chat Matrix tanpa login ulang
 
 - Keputusan `sub` ↔ localpart: JWT `sub` = Zitadel `sub` (`users.zitadel_id`), jadi
