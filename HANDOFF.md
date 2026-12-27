@@ -16,6 +16,14 @@
   `mokibox.my.id` mengambil IP asli dari `CF-Connecting-IP` (hanya dari range
   Cloudflare), vhost `api.mokibox.my.id` memercayai `X-Moki-Client-IP` hanya dari
   IP VPS sendiri.
+- **Cache HTML web:** vhost `mokibox.my.id` memakai `proxy_cache off`. Cache global
+  aaPanel mengikuti `s-maxage` 1 tahun dari Next.js, sehingga halaman depan masih
+  versi 18 Des setelah deploy.
+- **Status:** ter-deploy ke VPS staging 2026-12-27 (backend `fd9393d`, web `5625ff0`),
+  migrasi 024 terpasang. Rollback: image `mokibox-api-gateway:rollback-20261227` dan
+  `mokibox-web:rollback-20261227`; backup DB, `.env`, dan dua vhost di
+  `/root/mokibox-backups/20261227-share-saved/`. Belum diuji dengan akun asli: login
+  Zitadel sampai selesai dan simpan video lewat web.
 
 ## Update 2026-12-09 — Issue #131: chat Matrix tanpa login ulang
 
