@@ -263,6 +263,10 @@ SELECT
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $2
     ) AS liked_by_me,
+    EXISTS (
+        SELECT 1 FROM favorites fav
+        WHERE fav.video_id = v.id AND fav.user_id = $2
+    ) AS saved_by_me,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh
@@ -307,6 +311,7 @@ type GetVideoDetailRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	SavedByMe       bool           `json:"saved_by_me"`
 	Hashtags        []string       `json:"hashtags"`
 }
 
@@ -341,6 +346,7 @@ func (q *Queries) GetVideoDetail(ctx context.Context, arg GetVideoDetailParams) 
 		&i.UserAvatarKey,
 		&i.UserIsPrivate,
 		&i.LikedByMe,
+		&i.SavedByMe,
 		pq.Array(&i.Hashtags),
 	)
 	return i, err
@@ -515,6 +521,10 @@ SELECT
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $1
     ) AS liked_by_me,
+    EXISTS (
+        SELECT 1 FROM favorites fav
+        WHERE fav.video_id = v.id AND fav.user_id = $1
+    ) AS saved_by_me,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh
@@ -570,6 +580,7 @@ type ListFeedVideosRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	SavedByMe       bool           `json:"saved_by_me"`
 	Hashtags        []string       `json:"hashtags"`
 }
 
@@ -621,6 +632,7 @@ func (q *Queries) ListFeedVideos(ctx context.Context, arg ListFeedVideosParams) 
 			&i.UserAvatarKey,
 			&i.UserIsPrivate,
 			&i.LikedByMe,
+			&i.SavedByMe,
 			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err

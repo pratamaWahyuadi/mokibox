@@ -199,6 +199,7 @@ func videoObjectFromDetail(ctx context.Context, r2 r2ObjectStore, cfg *shared.AP
 		CommentsCount: int(r.CommentsCount),
 		CreatedAt:     formatVideoTime(r.CreatedAt),
 		LikedByMe:     r.LikedByMe,
+		SavedByMe:     r.SavedByMe,
 		IsOwner:       isOwner,
 		Hashtags:      wireHashtags(r.Hashtags),
 		CanDownload:   canDownload(hasViewer, isOwner, r.Status, r.DownloadKey, r.AllowDownload),

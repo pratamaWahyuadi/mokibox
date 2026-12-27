@@ -692,6 +692,10 @@ func (s *stubAccountTx) DeleteLikesByUser(ctx context.Context, userID uuid.UUID)
 	s.calls = append(s.calls, "DeleteLikesByUser")
 	return nil
 }
+func (s *stubAccountTx) DeleteFavoritesByUser(ctx context.Context, userID uuid.UUID) error {
+	s.calls = append(s.calls, "DeleteFavoritesByUser")
+	return nil
+}
 func (s *stubAccountTx) DeleteCommentsByUser(ctx context.Context, userID uuid.UUID) error {
 	s.calls = append(s.calls, "DeleteCommentsByUser")
 	return nil
@@ -809,7 +813,7 @@ func TestDeleteMe_HappyPathCascadeAndEnqueue(t *testing.T) {
 	wantOrder := []string{
 		"ListVideoKeysByUser", "GetUserAvatarKeys", "ListMarketplaceImageKeysBySeller", "DecrementLikesForUser", "DecrementCommentsForUser",
 		"DeleteVideosByUser", "DeleteFollowsByFollower", "DeleteFollowsByFollowee",
-		"DeleteLikesByUser", "DeleteCommentsByUser", "DeleteNotificationsForUser",
+		"DeleteLikesByUser", "DeleteFavoritesByUser", "DeleteCommentsByUser", "DeleteNotificationsForUser",
 		"DeleteNotificationsByActor", "DeleteDMInboxByUser", "DeleteDMDevicesByUser", "DeleteDMBlocksByUser",
 		"DeleteMarketplaceContactsByUser", "DeleteMarketplaceReportsByUser",
 		"DeleteMarketplaceFavoritesByUser", "DeleteMarketplaceListingsBySeller",

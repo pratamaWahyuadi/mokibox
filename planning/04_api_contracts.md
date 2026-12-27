@@ -341,6 +341,7 @@ Untuk `GET /api/users/:id`, ditambahkan:
   "can_download": true,
   "allow_download": null,
   "liked_by_me": false,
+  "saved_by_me": false,
   "is_owner": false,
   "user": {
     "id": "3f7d3c86-a1b2-4e5f-9c0d-1234567890ab",
@@ -355,6 +356,8 @@ Untuk `GET /api/users/:id`, ditambahkan:
 Untuk video non-`READY`, `thumbnail_url`, `hls_playlist_url`, dan `share_url` bernilai `null`, dan `duration_seconds` bisa `null`. Field `hashtags` selalu berupa array (bisa kosong), tidak pernah `null`; isinya di-parse dari `description` saat `POST /api/videos/confirm`.
 
 `share_url` adalah URL kanonik `PUBLIC_WEB_URL/v/<id>` (default `API_BASE_URL`). Tidak pernah diturunkan dari header `Host`/`X-Forwarded-Host`. Hanya terisi untuk video `READY` milik akun non-privat; video akun privat dan video yang belum selesai tidak bisa dibagikan secara anonim sehingga nilainya `null`.
+
+`saved_by_me` (issue #65) bernilai `true` jika viewer menyimpan video ini; anonymous selalu `false`. Pada `GET /api/users/:id/videos` nilainya `null`, sama seperti `liked_by_me`.
 
 `retry_count` adalah field internal dan **hanya muncul untuk pemilik video**. Respons anonymous dan non-owner tidak memuat field ini (sama seperti `r2_key` yang tidak pernah dikirim).
 
@@ -1212,6 +1215,24 @@ Response `200 OK`:
 ```
 
 Error: `401`, `404`, `500`.
+
+---
+
+## 7b. Video tersimpan (issue #65)
+
+Ketiganya wajib login (`401` tanpa token). Tidak ada notifikasi dan tidak ada counter.
+
+### `POST /api/videos/:id/save`
+
+`204` tanpa body. Idempoten: menyimpan dua kali tetap `204` dan tidak mengubah urutan. `404` jika video tidak ada atau tidak boleh dilihat viewer (aturan yang sama dengan like).
+
+### `DELETE /api/videos/:id/save`
+
+Selalu `204`, termasuk jika video belum tersimpan atau sudah tidak bisa dilihat.
+
+### `GET /api/me/saved?limit=&cursor=`
+
+`data: VideoObject[]` + `pagination.next_cursor`, terbaru disimpan lebih dulu. Hanya memuat video yang masih bisa ditonton viewer: `READY`, pemilik aktif, dan akun publik / milik sendiri / di-follow. Video yang dihapus pemiliknya langsung hilang dari daftar.
 
 ---
 

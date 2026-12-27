@@ -74,6 +74,7 @@ type VideoObject struct {
 	CanDownload     bool         `json:"can_download"`
 	AllowDownload   *bool        `json:"allow_download,omitempty"`
 	LikedByMe       bool         `json:"liked_by_me"`
+	SavedByMe       bool         `json:"saved_by_me"`
 	IsOwner         bool         `json:"is_owner"`
 	User            *UserSummary `json:"user"`
 }

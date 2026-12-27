@@ -67,6 +67,7 @@ type accountTxStore interface {
 	DeleteFollowsByFollower(ctx context.Context, followerID uuid.UUID) error
 	DeleteFollowsByFollowee(ctx context.Context, followeeID uuid.UUID) error
 	DeleteLikesByUser(ctx context.Context, userID uuid.UUID) error
+	DeleteFavoritesByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteCommentsByUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsForUser(ctx context.Context, userID uuid.UUID) error
 	DeleteNotificationsByActor(ctx context.Context, actorID uuid.UUID) error
@@ -330,9 +331,13 @@ func collectUserR2Keys(ctx context.Context, runner txRunner[accountTxStore], use
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete follows (followee): %v", err))
 		}
 
-		// Step 6: the user's own like + comment rows.
+		// Step 6: the user's own like, saved-video and
+		// comment rows.
 		if err := qtx.DeleteLikesByUser(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete likes: %v", err))
+		}
+		if err := qtx.DeleteFavoritesByUser(ctx, userID); err != nil {
+			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete favorites: %v", err))
 		}
 		if err := qtx.DeleteCommentsByUser(ctx, userID); err != nil {
 			return shared.Wrap(shared.ErrInternal, fmt.Sprintf("delete comments: %v", err))

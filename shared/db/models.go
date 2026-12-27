@@ -89,6 +89,12 @@ type DmOneTimeKey struct {
 	ClaimedAt sql.NullTime `json:"claimed_at"`
 }
 
+type Favorite struct {
+	UserID    uuid.UUID `json:"user_id"`
+	VideoID   uuid.UUID `json:"video_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type Follow struct {
 	FollowerID uuid.UUID `json:"follower_id"`
 	FolloweeID uuid.UUID `json:"followee_id"`

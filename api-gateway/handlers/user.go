@@ -562,8 +562,8 @@ func (h *UserHandler) GetUserProfile(c echo.Context) error {
 //     already says these fields are null for non-READY
 //     videos, so the same wire value works for both
 //     phases.
-//   - liked_by_me is also nil for the same reason (phase
-//     7 implements the like flow).
+//   - liked_by_me and saved_by_me are nil here; the video
+//     detail endpoint carries the per-viewer values.
 //   - user is nil for the same reason (the contract's
 //     nested UserSummary is filled in by phase 6, which
 //     has the R2 presigner and follow-graph query
@@ -590,6 +590,7 @@ type userVideoItem struct {
 	CanDownload     bool      `json:"can_download"`
 	AllowDownload   *bool     `json:"allow_download,omitempty"`
 	LikedByMe       *bool     `json:"liked_by_me"`
+	SavedByMe       *bool     `json:"saved_by_me"`
 	IsOwner         bool      `json:"is_owner"`
 }
 
@@ -624,7 +625,7 @@ func videoToItem(v db.ListVideosByUserRow, isOwner bool, hasViewer bool) userVid
 		d := int(v.DurationSeconds.Int32)
 		item.DurationSeconds = &d
 	}
-	// ThumbnailURL, HLSPlaylistURL, LikedByMe: left nil
+	// ThumbnailURL, HLSPlaylistURL, LikedByMe, SavedByMe: left nil
 	// for phase 3 - phase 6 fills them.
 	return item
 }

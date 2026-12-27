@@ -88,6 +88,10 @@ SELECT
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = sqlc.narg('viewer_id')
     ) AS liked_by_me,
+    EXISTS (
+        SELECT 1 FROM favorites fav
+        WHERE fav.video_id = v.id AND fav.user_id = sqlc.narg('viewer_id')
+    ) AS saved_by_me,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh
@@ -159,6 +163,10 @@ SELECT
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = sqlc.narg('viewer_id')
     ) AS liked_by_me,
+    EXISTS (
+        SELECT 1 FROM favorites fav
+        WHERE fav.video_id = v.id AND fav.user_id = sqlc.narg('viewer_id')
+    ) AS saved_by_me,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh

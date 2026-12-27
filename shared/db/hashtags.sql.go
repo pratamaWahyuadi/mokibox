@@ -206,6 +206,10 @@ SELECT
         SELECT 1 FROM likes l
         WHERE l.video_id = v.id AND l.user_id = $1::uuid
     ) AS liked_by_me,
+    EXISTS (
+        SELECT 1 FROM favorites fav
+        WHERE fav.video_id = v.id AND fav.user_id = $1::uuid
+    ) AS saved_by_me,
     COALESCE(
         (SELECT array_agg(h.name ORDER BY h.name)
          FROM video_hashtags vh2
@@ -265,6 +269,7 @@ type ListVideosByHashtagRow struct {
 	UserAvatarKey   sql.NullString `json:"user_avatar_key"`
 	UserIsPrivate   bool           `json:"user_is_private"`
 	LikedByMe       bool           `json:"liked_by_me"`
+	SavedByMe       bool           `json:"saved_by_me"`
 	Hashtags        []string       `json:"hashtags"`
 }
 
@@ -311,6 +316,7 @@ func (q *Queries) ListVideosByHashtag(ctx context.Context, arg ListVideosByHasht
 			&i.UserAvatarKey,
 			&i.UserIsPrivate,
 			&i.LikedByMe,
+			&i.SavedByMe,
 			pq.Array(&i.Hashtags),
 		); err != nil {
 			return nil, err
